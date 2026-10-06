@@ -21,14 +21,22 @@
              NIE aus, egal was die Sensoren sehen. Danach wird scharf
              geschaltet, sobald der Durchgang 2 s (FREI_RUHE_MS) am Stueck
              leer ist - spaetestens aber nach 20 s (FREIGABE_MAX_MS).
-             Eine erneute Freigabe waehrend FREI startet die Zeit von vorn.
-             Waehrend der gesamten Freigabe leiser Dauerton.
+             Waehrend der Freigabe tickt der Buzzer leise.
     ALARM  - schnelles Piepen, laeuft nach 15 s (ALARM_MS) aus
+
+  Freigabe (PIN + #, Innentaster oder Dashboard):
+    aus SCHARF -> FREI
+    aus FREI   -> FREI, die Freigabezeit beginnt von vorn
+    aus ALARM  -> nur Alarm aus, die Anlage bleibt SCHARF. Erst die naechste
+                  Freigabe gibt den Durchgang frei. Steht noch jemand im
+                  Durchgang, loest die Anlage erst wieder aus, nachdem er
+                  einmal 2 s frei war.
 
   Bedienung am Tastenfeld:
     Ziffern, dann #   -> pruefen
     *                 -> Eingabe loeschen
     5 s ohne Taste    -> Eingabe verfaellt
+    5x falsche PIN    -> Tastenfeld 60 s gesperrt
 
   Verbindung zum ESP32-CAM (drei Draehte):
     ESP8266 D4 (GPIO2, TX)  --> ESP32-CAM GPIO13 (RX)
@@ -46,9 +54,12 @@
     - Keypad_I2C  (Joe Young)
   SoftwareSerial und ESP8266WiFi sind im ESP8266-Boardpaket enthalten.
 
-  Der Sketch setzt einen AKTIVEN Buzzer mit S/+/- voraus (z. B. KY-012).
-  S = HIGH -> Ton an, S = LOW -> Ton aus. Falls das Modul andersrum
-  reagiert, in tonAn()/tonAus() einfach HIGH und LOW vertauschen.
+  Buzzer: Der Sketch setzt einen AKTIVEN Buzzer mit S/+/- voraus (z. B.
+  KY-012), S = HIGH -> Ton an. Fuer einen passiven Buzzer PASSIV_HZ setzen.
+  Das Ding-Dong der Klingel spielt zwei Tonhoehen per tone(). Auf einem
+  aktiven Buzzer klingt das etwas rau, auf einem passiven sauber. Klingt es
+  zu schraeg: KLINGEL_DING_HZ und KLINGEL_DONG_HZ auf 0 setzen, dann bleibt
+  der Rhythmus "kurz - lang" ohne Tonhoehe.
 
   WICHTIG beim Flashen: Der Buzzer-S-Draht (RX) und der Board-Link-Draht
   an D3 muessen vor jedem Upload abgesteckt werden, sonst schlaegt der
@@ -62,23 +73,35 @@
 #include <SoftwareSerial.h>
 
 // ---------- Anpassen ----------
-const char PIN_CODE[] = "1234";                  // deine PIN
-const int  SCHWELLE_CM = 15;                     // so viel naeher als die Grundlinie = belegt
-const uint8_t TREFFER_NOETIG = 2;                // so viele Messungen in Folge naeher = belegt (filtert Ausreisser)
+const char PIN_CODE[] = "1234";                    // deine PIN
+
+// Erkennung
+const int           SCHWELLE_CM        = 15;     // so viel naeher als die Grundlinie = belegt
+const uint8_t       TREFFER_NOETIG     = 2;      // so viele Messungen in Folge naeher = belegt (filtert Ausreisser)
+const unsigned long STOERUNG_MS        = 3000;   // so lange kein Echo = Sensor abgedeckt oder abgesteckt -> Alarm
+
+// Zeiten
 const unsigned long FREIGABE_MS        = 5000;   // FREI haelt MINDESTENS so lange, egal ob sich was bewegt
 const unsigned long FREI_RUHE_MS       = 2000;   // danach scharf, sobald der Durchgang so lange am Stueck leer ist
 const unsigned long FREIGABE_MAX_MS    = 20000;  // spaetestens danach wird scharf geschaltet, auch wenn noch belegt
-const int           BUZZER_LEISE_PWM   = 80;     // Lautstaerke des Dauertons bei FREI, 0-1023 (kleiner = leiser)
-const unsigned long ALARM_MS          = 15000;  // Alarm laeuft nach 15 s aus
-const unsigned long STOERUNG_MS        = 3000;   // so lange kein Echo = Sensor abgedeckt oder abgesteckt -> Alarm
+const unsigned long ALARM_MS           = 15000;  // Alarm laeuft nach 15 s aus
 const unsigned long EINGABE_TIMEOUT_MS = 5000;   // angefangene PIN verfaellt
 const uint8_t       MAX_FEHLVERSUCHE   = 5;
 const unsigned long SPERRE_MS          = 60000;  // Sperre nach zu vielen Fehlversuchen
+
+// Klaenge
+const uint16_t      KLINGEL_DING_HZ    = 659;    // Ding-Dong: hoher Ton (e''), 0 = ohne Tonhoehe
+const uint16_t      KLINGEL_DONG_HZ    = 523;    // Ding-Dong: tiefer Ton (c''), 0 = ohne Tonhoehe
+const unsigned long FREI_TICK_MS       = 30;     // Freizeichen: so lang ist ein Tick, 0 = Freizeichen aus
+const unsigned long FREI_TICK_PAUSE_MS = 1000;   // Freizeichen: Pause zwischen zwei Ticks
+const int           BUZZER_LEISE_PWM   = 80;     // Lautstaerke des Ticks, 1-1023 (kleiner = leiser)
+const uint16_t      PASSIV_HZ          = 0;      // 0 = aktiver Buzzer; bei passivem Buzzer Tonhoehe, z. B. 2000
 // ------------------------------
 
 const unsigned long MESS_INTERVALL_MS    = 60;    // alle 60 ms werden alle vier Sensoren gemessen (HC-SR04 brauchen mind. 60 ms Pause)
 const unsigned long ECHO_TIMEOUT_US      = 25000; // laenger wartet keine Messung auf ihr Echo (ca. 4 m)
 const unsigned long ZUSTAND_INTERVALL_MS = 2000;  // Lebenszeichen an die Kamera
+const unsigned long IO_INTERVALL_MS      = 20;    // so oft wird der Innentaster abgefragt
 
 // I2C-Adressen der Portexpander
 const uint8_t ADR_KEYPAD = 0x20;   // Expander #1: alle drei Kappen auf der "-"-Seite
@@ -91,16 +114,11 @@ const uint8_t PIN_TRIG = 15;   // D8, gemeinsam fuer alle vier Sensoren
 const uint8_t PIN_ECHO[4] = { 14, 12, 13, 16 };  // D5, D6, D7, D0
 const uint8_t PIN_LINK_RX = 0; // D3, vom ESP32-CAM
 const uint8_t PIN_LINK_TX = 2; // D4, zum ESP32-CAM
-const uint8_t PIN_BUZZER  = 3; // RX, direkt am aktiven Buzzer (S-Pin)
-
-// Zu BUZZER_LEISE_PWM: Der leise Ton entsteht per PWM. Der Bereich 0-1023 wird
-// in setup() fest eingestellt - ab ESP8266-Core 3.0 waere er sonst 0-255. Je
-// nach Buzzer-Modul klingt ein sehr kleiner Wert nur noch nach Klicken oder
-// Knarzen - dann den Wert wieder etwas erhoehen.
+const uint8_t PIN_BUZZER  = 3; // RX, direkt am Buzzer (S-Pin)
 
 // Pins am zweiten Portexpander
-const uint8_t P_TASTER = 1;    // P1, Innentaster gegen Masse
 const uint8_t P_PRUEF  = 0;    // P0, unbenutzt - liest immer HIGH, dient als Pruefbit (nichts anschliessen!)
+const uint8_t P_TASTER = 1;    // P1, Innentaster gegen Masse
 
 SoftwareSerial camLink;
 
@@ -126,21 +144,21 @@ Keypad_I2C keypad(makeKeymap(tasten), zeilenPins, spaltenPins,
 enum Zustand { SCHARF, FREI, ALARM };
 Zustand zustand = SCHARF;
 
-int     grundlinie[4];
-uint8_t treffer[4] = { 0, 0, 0, 0 };            // Messungen in Folge, die naeher als die Grundlinie waren
-bool    belegt[4]  = { false, false, false, false };
+unsigned long zustandSeit    = 0;
+unsigned long letzteBelegung = 0;      // wann der Durchgang zuletzt belegt war
+bool          wartenBisFrei  = false;  // nach "Alarm aus": erst wieder ausloesen, wenn der Durchgang frei war
 
-// Ueberwachung der Sensoren selbst. Ein Sensor ohne Echo galt frueher einfach
-// als "frei" - abgedeckt oder abgesteckt fiel er nicht auf.
+// Sensoren
+int           grundlinie[4];
+uint8_t       treffer[4]          = { 0, 0, 0, 0 };              // Messungen in Folge, die naeher als die Grundlinie waren
+bool          belegt[4]           = { false, false, false, false };
 bool          vorhanden[4]        = { false, false, false, false };  // hatte beim Start ein Echo
 unsigned long letztesEcho[4]      = { 0, 0, 0, 0 };
 bool          stoerung[4]         = { false, false, false, false };  // seit STOERUNG_MS kein Echo
 bool          stoerungGemeldet[4] = { false, false, false, false };  // Alarm dafuer schon ausgeloest
+unsigned long letzteMessung       = 0;
 
-unsigned long letzteMessung     = 0;
-unsigned long zustandSeit       = 0;
-unsigned long letzteBelegung    = 0;   // wann der Durchgang zuletzt belegt war (fuer das Ende von FREI)
-
+// Tastenfeld
 char          eingabe[9];
 uint8_t       eingabeLaenge = 0;
 unsigned long letzteTaste   = 0;
@@ -148,24 +166,32 @@ uint8_t       fehlversuche  = 0;
 bool          gesperrt      = false;
 unsigned long gesperrtSeit  = 0;
 
-String linkPuffer  = "";
-String dashboardIp = "";
+// Verbindung zur Kamera
+char    linkPuffer[41];
+uint8_t linkLaenge      = 0;
+char    dashboardIp[16] = "";
 
-// Merker fuer die Ausgaenge des zweiten Expanders.
-// Bit = 1 heisst HIGH bzw. Eingang, Bit = 0 heisst nach Masse gezogen.
-uint8_t ioZustand = 0xFF;
+// Buzzer. Was gerade am Pin anliegt: BUZZER_STILL, BUZZER_VOLL, BUZZER_LEISE
+// oder eine Frequenz in Hz (ab 100).
+// Steht hier oben und nicht bei den Buzzer-Funktionen, weil die Arduino-IDE
+// Funktionsprototypen vor die erste Funktion setzt - TonSchritt muss dort
+// schon bekannt sein.
+const uint16_t BUZZER_STILL = 0;
+const uint16_t BUZZER_VOLL  = 1;
+const uint16_t BUZZER_LEISE = 2;   // per PWM abgeschwaecht
 
-bool          buzzerAn      = false;
-unsigned long buzzerWechsel = 0;
+uint16_t      buzzerJetzt   = BUZZER_STILL;
+unsigned long buzzerWechsel = 0;   // fuer piepMuster()
 
-// Kleine Tonfolge, die im Hintergrund abgespielt wird
-struct TonSchritt { uint16_t anMs; uint16_t ausMs; };
-TonSchritt    melodie[6];
+// Kurze Tonfolge, die im Hintergrund abgespielt wird und das Muster unterbricht
+struct TonSchritt { uint16_t art; uint16_t anMs; uint16_t ausMs; };
+
+TonSchritt    melodie[4];
 uint8_t       melodieLaenge  = 0;
 uint8_t       melodieIndex   = 0;
 bool          melodieLaeuft  = false;
-unsigned long melodieWechsel = 0;
 bool          melodiePhaseAn = false;
+unsigned long melodieWechsel = 0;
 
 // ---------- I2C und Portexpander ----------
 bool i2cGeraetDa(uint8_t adr) {
@@ -218,9 +244,9 @@ void i2cStarten() {
   }
 }
 
-void ioSchreiben() {
+void ioSchreiben(uint8_t wert) {
   Wire.beginTransmission(ADR_IO);
-  Wire.write(ioZustand);
+  Wire.write(wert);
   Wire.endTransmission();
 }
 
@@ -231,38 +257,44 @@ uint8_t ioLesen() {
 }
 
 // ---------- Buzzer ----------
-// Buzzer haengt direkt am NodeMCU: 3V3, GND, S an RX (GPIO3).
-// S = HIGH -> Ton an, S = LOW -> Ton aus (bei umgekehrter Reaktion
-// hier einfach HIGH/LOW tauschen).
-void tonAn() {
-  if (buzzerAn) return;
-  digitalWrite(PIN_BUZZER, HIGH);
-  buzzerAn = true;
-}
-
-// Durchgehender, per PWM abgeschwaechter Ton (fuer die Freigabe-Anzeige).
-void tonAnLeise() {
-  if (buzzerAn) return;
-  analogWrite(PIN_BUZZER, BUZZER_LEISE_PWM);
-  buzzerAn = true;
-}
-
-void tonAus() {
-  if (!buzzerAn) return;
+// Geschaltet wird nur bei einer Aenderung.
+void buzzer(uint16_t art) {
+  if (art == buzzerJetzt) return;
+  // digitalWrite() beendet auch PWM und tone() - so ist der alte Klang sicher aus
   digitalWrite(PIN_BUZZER, LOW);
-  buzzerAn = false;
+  if (art == BUZZER_VOLL) {
+    if (PASSIV_HZ) tone(PIN_BUZZER, PASSIV_HZ);
+    else           digitalWrite(PIN_BUZZER, HIGH);
+  } else if (art == BUZZER_LEISE) {
+    analogWrite(PIN_BUZZER, BUZZER_LEISE_PWM);
+  } else if (art != BUZZER_STILL) {
+    tone(PIN_BUZZER, art);
+  }
+  buzzerJetzt = art;
+}
+
+// Regelmaessiges Muster fuer FREI (leises Ticken) und ALARM (schnelles Piepen)
+void piepMuster(uint16_t art, unsigned long anMs, unsigned long ausMs) {
+  unsigned long jetzt = millis();
+  bool an = (buzzerJetzt != BUZZER_STILL);
+  if (an && jetzt - buzzerWechsel >= anMs) {
+    buzzer(BUZZER_STILL);
+    buzzerWechsel = jetzt;
+  } else if (!an && jetzt - buzzerWechsel >= ausMs) {
+    buzzer(art);
+    buzzerWechsel = jetzt;
+  }
 }
 
 void melodieStarten(const TonSchritt *schritte, uint8_t anzahl) {
-  if (anzahl > 6) anzahl = 6;
+  if (anzahl > 4) anzahl = 4;
   for (uint8_t i = 0; i < anzahl; i++) melodie[i] = schritte[i];
   melodieLaenge  = anzahl;
   melodieIndex   = 0;
   melodieLaeuft  = true;
   melodiePhaseAn = true;
   melodieWechsel = millis();
-  buzzerAn = false;   // sicherstellen, dass tonAn() wirklich schaltet
-  tonAn();
+  buzzer(melodie[0].art);
 }
 
 void melodieBedienen() {
@@ -271,7 +303,7 @@ void melodieBedienen() {
   const TonSchritt &s = melodie[melodieIndex];
 
   if (melodiePhaseAn && jetzt - melodieWechsel >= s.anMs) {
-    tonAus();
+    buzzer(BUZZER_STILL);
     melodiePhaseAn = false;
     melodieWechsel = jetzt;
   } else if (!melodiePhaseAn && jetzt - melodieWechsel >= s.ausMs) {
@@ -281,35 +313,32 @@ void melodieBedienen() {
       buzzerWechsel = jetzt;
       return;
     }
-    tonAn();
+    buzzer(melodie[melodieIndex].art);
     melodiePhaseAn = true;
     melodieWechsel = jetzt;
   }
 }
 
-// Dauermuster fuer FREI und ALARM
-void piepMuster(unsigned int anMs, unsigned int ausMs) {
-  unsigned long jetzt = millis();
-  if (buzzerAn && jetzt - buzzerWechsel >= anMs) {
-    tonAus();
-    buzzerWechsel = jetzt;
-  } else if (!buzzerAn && jetzt - buzzerWechsel >= ausMs) {
-    tonAn();
-    buzzerWechsel = jetzt;
-  }
-}
+void tonTastendruck() { static const TonSchritt m[] = { { BUZZER_VOLL, 40, 0 } };                                                melodieStarten(m, 1); }
+void tonOk()          { static const TonSchritt m[] = { { BUZZER_VOLL, 80, 60 }, { BUZZER_VOLL, 80, 60 }, { BUZZER_VOLL, 200, 0 } }; melodieStarten(m, 3); }
+void tonFehler()      { static const TonSchritt m[] = { { BUZZER_VOLL, 300, 120 }, { BUZZER_VOLL, 300, 0 } };                     melodieStarten(m, 2); }
+void tonAlarmAus()    { static const TonSchritt m[] = { { BUZZER_VOLL, 400, 0 } };                                               melodieStarten(m, 1); }
 
-void tonTastendruck() { static const TonSchritt m[] = { {40, 0} };                           melodieStarten(m, 1); }
-void tonOk()          { static const TonSchritt m[] = { {80, 60}, {80, 60}, {200, 0} };      melodieStarten(m, 3); }
-void tonFehler()      { static const TonSchritt m[] = { {300, 120}, {300, 0} };              melodieStarten(m, 2); }
-void tonKlingel()     { static const TonSchritt m[] = { {200, 150}, {200, 150}, {200, 0} };  melodieStarten(m, 3); }
+// Ding-Dong: hoher kurzer Ton, dann tiefer langer
+void tonKlingel() {
+  const TonSchritt m[] = {
+    { (uint16_t)(KLINGEL_DING_HZ ? KLINGEL_DING_HZ : BUZZER_VOLL), 350, 60 },
+    { (uint16_t)(KLINGEL_DONG_HZ ? KLINGEL_DONG_HZ : BUZZER_VOLL), 700, 0 }
+  };
+  melodieStarten(m, 2);
+}
 
 // ---------- Ultraschall ----------
 // Der Trigger ist gemeinsam, ein Puls startet also alle vier Sensoren auf
 // einmal. Deshalb werden auch alle vier Echos gleichzeitig ausgemessen -
-// mit pulseIn() ginge nur eins pro Messung, und jeder Sensor kaeme nur bei
-// jeder vierten Messung dran. Wer zuegig durchging, war dann schon wieder
-// weg, bevor derselbe Sensor zweimal in Folge (TREFFER_NOETIG) anschlug.
+// mit pulseIn() ginge nur eins pro Messung, jeder Sensor kaeme nur bei jeder
+// vierten Messung dran, und wer zuegig durchgeht, waere schon wieder weg,
+// bevor derselbe Sensor zweimal in Folge (TREFFER_NOETIG) anschlaegt.
 // Ergebnis in cm, -1 heisst kein Echo.
 void alleMessen(int abstand[4]) {
   // Pro Sensor: 0 = alter Puls laeuft noch, warten auf LOW
@@ -379,6 +408,39 @@ void grundlinieMessen() {
   }
 }
 
+// Alle vier Sensoren messen und auswerten. Ein einzelner Ausreisser loest
+// nichts aus, erst TREFFER_NOETIG Messungen in Folge. Ein Sensor ohne Echo
+// galt frueher einfach als "frei" - jetzt wird er nach STOERUNG_MS gemeldet.
+void sensorenMessen(unsigned long jetzt) {
+  if (jetzt - letzteMessung < MESS_INTERVALL_MS) return;
+  letzteMessung = jetzt;
+
+  int d[4];
+  alleMessen(d);
+  for (uint8_t i = 0; i < 4; i++) {
+    if (!vorhanden[i]) continue;   // hatte schon beim Start kein Echo
+
+    bool echo = (d[i] > 2 && d[i] < 400);
+    if (echo) {
+      letztesEcho[i] = jetzt;
+      if (stoerung[i]) {
+        stoerung[i]         = false;
+        stoerungGemeldet[i] = false;
+        Serial.printf("Sensor %d: Echo wieder da\n", i + 1);
+      }
+    } else if (!stoerung[i] && jetzt - letztesEcho[i] >= STOERUNG_MS) {
+      stoerung[i] = true;
+      Serial.printf("Sensor %d: seit %lu s kein Echo - abgedeckt oder abgesteckt?\n",
+                    i + 1, STOERUNG_MS / 1000);
+    }
+
+    bool naeher = (echo && d[i] < grundlinie[i] - SCHWELLE_CM);
+    if (!naeher)               treffer[i] = 0;
+    else if (treffer[i] < 255) treffer[i]++;
+    belegt[i] = (treffer[i] >= TREFFER_NOETIG);
+  }
+}
+
 bool durchgangBelegt() {
   for (uint8_t i = 0; i < 4; i++) if (belegt[i]) return true;
   return false;
@@ -398,7 +460,7 @@ bool neueStoerung() {
   return neu;
 }
 
-// ---------- Verbindung zum ESP32-CAM ----------
+// ---------- Zustand ----------
 void zustandSenden() {
   camLink.print("Z:");
   camLink.println((int)zustand);
@@ -408,20 +470,20 @@ void zustandSenden() {
 // statt mit dem "jetzt" vom Anfang von loop(): Wechselt der Zustand erst mitten
 // in loop() (PIN, Taster, Dashboard), liegt zustandSeit NACH diesem "jetzt".
 // "jetzt - zustandSeit" liefe dann unter null, ergaebe als unsigned eine
-// riesige Zahl, und jede Frist galt sofort als abgelaufen - FREI sprang so
-// direkt wieder auf SCHARF.
+// riesige Zahl, und jede Frist galt sofort als abgelaufen.
 unsigned long imZustandSeit() {
   return millis() - zustandSeit;
 }
 
 void setzeZustand(Zustand neu) {
   if (zustand == neu) return;
-  zustand           = neu;
-  zustandSeit       = millis();
-  letzteBelegung    = zustandSeit;
-  melodieLaeuft     = false;
-  tonAus();
-  buzzerWechsel     = millis();
+  zustand        = neu;
+  zustandSeit    = millis();
+  letzteBelegung = zustandSeit;
+  wartenBisFrei  = false;
+  melodieLaeuft  = false;
+  buzzer(BUZZER_STILL);
+  buzzerWechsel  = millis();
   zustandSenden();
 
   switch (zustand) {
@@ -431,9 +493,17 @@ void setzeZustand(Zustand neu) {
   }
 }
 
-// Freigabe per PIN, Innentaster oder Dashboard. Kommt sie waehrend FREI,
-// beginnt die Freigabezeit von vorn.
+// Freigabe per PIN, Innentaster oder Dashboard
 void freigeben() {
+  if (zustand == ALARM) {
+    // Erst nur den Alarm ausschalten - die naechste Freigabe gibt frei. Steht
+    // noch jemand im Durchgang, wuerde SCHARF sonst sofort wieder ausloesen.
+    setzeZustand(SCHARF);
+    wartenBisFrei = true;
+    Serial.println(F("Alarm ausgeschaltet - erneute Freigabe gibt den Durchgang frei"));
+    tonAlarmAus();
+    return;
+  }
   if (zustand == FREI) {
     zustandSeit    = millis();
     letzteBelegung = zustandSeit;
@@ -444,19 +514,73 @@ void freigeben() {
   tonOk();
 }
 
-void linkZeileAuswerten(const String &zeile) {
-  if (zeile == "FREI") {
+void zustandBedienen() {
+  bool belegtJetzt = durchgangBelegt();
+  if (belegtJetzt) letzteBelegung = millis();
+
+  // Zeiten im Zustand nur ueber imZustandSeit() messen, nie ueber "jetzt" -
+  // Begruendung siehe dort.
+  switch (zustand) {
+
+    case SCHARF:
+      if (!melodieLaeuft) buzzer(BUZZER_STILL);
+      if (wartenBisFrei) {
+        if (millis() - letzteBelegung >= FREI_RUHE_MS) {
+          wartenBisFrei = false;
+          Serial.println(F("Durchgang frei - Anlage ueberwacht wieder"));
+        }
+      } else if (belegtJetzt) {
+        setzeZustand(ALARM);
+      } else if (neueStoerung()) {
+        Serial.println(F("Alarm wegen Sensorstoerung"));
+        setzeZustand(ALARM);
+      }
+      break;
+
+    case FREI: {
+      // FREI haelt MINDESTENS FREIGABE_MS, egal was die Sensoren sehen -
+      // die Anlage darf waehrend der Freigabe unter keinen Umstaenden ausloesen.
+      unsigned long seit = imZustandSeit();
+      if (!melodieLaeuft) {
+        if (FREI_TICK_MS > 0) piepMuster(BUZZER_LEISE, FREI_TICK_MS, FREI_TICK_PAUSE_MS);
+        else                  buzzer(BUZZER_STILL);
+      }
+      if (seit >= FREIGABE_MAX_MS) {
+        // Sicherheitsnetz: spaetestens jetzt scharf, auch wenn noch jemand drinsteht
+        Serial.println(F("Freigabe abgelaufen (Hoechstdauer)"));
+        setzeZustand(SCHARF);
+      } else if (seit >= FREIGABE_MS && millis() - letzteBelegung >= FREI_RUHE_MS) {
+        // Nach der Mindestzeit erst scharf schalten, wenn der Durchgang eine
+        // Weile leer ist - sonst schlaegt der Sensor sofort beim Umschalten an.
+        Serial.println(F("Freigabe abgelaufen"));
+        setzeZustand(SCHARF);
+      }
+      break;
+    }
+
+    case ALARM:
+      // Ohne Freigabe laeuft der Alarm nach ALARM_MS aus. Steht dann noch
+      // jemand im Durchgang, geht es sofort wieder los.
+      if (!melodieLaeuft) piepMuster(BUZZER_VOLL, 150, 150);
+      if (imZustandSeit() >= ALARM_MS) setzeZustand(SCHARF);
+      break;
+  }
+}
+
+// ---------- Verbindung zum ESP32-CAM ----------
+void linkZeileAuswerten(const char *zeile) {
+  if (strcmp(zeile, "FREI") == 0) {
     Serial.println(F("Freigabe vom Dashboard"));
     freigeben();
-  } else if (zeile == "KLINGEL") {
+  } else if (strcmp(zeile, "KLINGEL") == 0) {
     Serial.println(F("Es hat geklingelt"));
     if (zustand != ALARM) tonKlingel();
-  } else if (zeile.startsWith("IP:")) {
-    String ip = zeile.substring(3);
-    if (ip != dashboardIp) {
-      dashboardIp = ip;
-      Serial.print(F("Kamera-Dashboard: http://"));
-      Serial.println(ip);
+  } else if (strncmp(zeile, "IP:", 3) == 0) {
+    const char *ip = zeile + 3;
+    if (strcmp(ip, dashboardIp) != 0) {
+      strncpy(dashboardIp, ip, sizeof(dashboardIp) - 1);
+      dashboardIp[sizeof(dashboardIp) - 1] = '\0';
+      Serial.printf("Kamera-Dashboard: http://%s\n", dashboardIp);
       Serial.println(F("                  oder http://alarmanlage.local"));
     }
   }
@@ -466,11 +590,11 @@ void linkBedienen() {
   while (camLink.available()) {
     char c = camLink.read();
     if (c == '\n') {
-      linkPuffer.trim();
-      if (linkPuffer.length()) linkZeileAuswerten(linkPuffer);
-      linkPuffer = "";
-    } else if (c != '\r' && linkPuffer.length() < 40) {
-      linkPuffer += c;
+      linkPuffer[linkLaenge] = '\0';
+      if (linkLaenge > 0) linkZeileAuswerten(linkPuffer);
+      linkLaenge = 0;
+    } else if (c != '\r' && linkLaenge < sizeof(linkPuffer) - 1) {
+      linkPuffer[linkLaenge++] = c;
     }
   }
 }
@@ -493,8 +617,7 @@ void keypadBedienen() {
   if (!taste) return;
 
   // Nicht ueber einen Endzeitpunkt pruefen: Ein Vergleich mit dem Startwert 0
-  // kippt, sobald millis() nach ca. 24,8 Tagen ueber 2^31 steigt - dann galt
-  // das Tastenfeld fuer weitere 24,8 Tage als gesperrt.
+  // kippt, sobald millis() nach ca. 24,8 Tagen ueber 2^31 steigt.
   if (gesperrt && jetzt - gesperrtSeit < SPERRE_MS) {
     Serial.println(F("Tastenfeld gesperrt"));
     tonFehler();
@@ -513,7 +636,7 @@ void keypadBedienen() {
 
   if (taste == '#') {
     if (strcmp(eingabe, PIN_CODE) == 0) {
-      Serial.println(F("PIN richtig - Freigabe"));
+      Serial.println(F("PIN richtig"));
       fehlversuche = 0;
       eingabeLoeschen();
       freigeben();
@@ -542,6 +665,29 @@ void keypadBedienen() {
   }
 }
 
+// ---------- Innentaster ----------
+// Der Taster gibt die Anlage frei - ein verfaelschter Lesewert darf das nicht:
+//  - P0 ist unbenutzt und liest immer HIGH. Ist es LOW (z. B. 0x00 bei einer
+//    gestoerten Abfrage), wird der Wert verworfen.
+//  - Der Taster muss bei zwei Abfragen in Folge gedrueckt sein.
+void innentasterBedienen(unsigned long jetzt) {
+  static unsigned long letzteAbfrage = 0;
+  static uint8_t       gedrueckt     = 0;   // Abfragen in Folge mit gedruecktem Taster
+
+  if (jetzt - letzteAbfrage < IO_INTERVALL_MS) return;
+  letzteAbfrage = jetzt;
+
+  uint8_t io = ioLesen();
+  if (!(io & (1 << P_PRUEF))) return;
+
+  if (io & (1 << P_TASTER)) {
+    gedrueckt = 0;
+  } else if (gedrueckt < 2 && ++gedrueckt == 2) {
+    Serial.println(F("Innentaster gedrueckt"));
+    freigeben();
+  }
+}
+
 // ---------- Setup ----------
 void setup() {
   // Buzzer zuerst ausschalten. Serial nur zum Senden oeffnen: Mit normalem
@@ -564,10 +710,7 @@ void setup() {
   camLink.begin(9600, SWSERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX, false);
 
   i2cStarten();
-
-  // Zweiter Expander: nur noch Innentaster (P1) als Eingang
-  ioZustand = 0xFF;
-  ioSchreiben();
+  ioSchreiben(0xFF);   // zweiter Expander: alle Pins als Eingang
 
   keypad.begin();
   keypad.setDebounceTime(30);
@@ -588,58 +731,10 @@ void setup() {
 void loop() {
   unsigned long jetzt = millis();
 
-  // Alle vier Sensoren auf einmal messen. Ein einzelner Ausreisser loest
-  // nichts aus, erst TREFFER_NOETIG Messungen in Folge.
-  if (jetzt - letzteMessung >= MESS_INTERVALL_MS) {
-    letzteMessung = jetzt;
-    int d[4];
-    alleMessen(d);
-    for (uint8_t i = 0; i < 4; i++) {
-      if (!vorhanden[i]) continue;   // hatte schon beim Start kein Echo
-
-      bool echo = (d[i] > 2 && d[i] < 400);
-      if (echo) {
-        letztesEcho[i] = jetzt;
-        if (stoerung[i]) {
-          stoerung[i]         = false;
-          stoerungGemeldet[i] = false;
-          Serial.printf("Sensor %d: Echo wieder da\n", i + 1);
-        }
-      } else if (!stoerung[i] && jetzt - letztesEcho[i] >= STOERUNG_MS) {
-        stoerung[i] = true;
-        Serial.printf("Sensor %d: seit %lu s kein Echo - abgedeckt oder abgesteckt?\n",
-                      i + 1, STOERUNG_MS / 1000);
-      }
-
-      bool naeher = (echo && d[i] < grundlinie[i] - SCHWELLE_CM);
-      if (!naeher)               treffer[i] = 0;
-      else if (treffer[i] < 255) treffer[i]++;
-      belegt[i] = (treffer[i] >= TREFFER_NOETIG);
-    }
-  }
-
+  sensorenMessen(jetzt);
   keypadBedienen();
   linkBedienen();
-
-  // Innentaster am zweiten Expander, alle 20 ms abfragen. Der Taster gibt
-  // die Anlage frei - ein verfaelschter Lesewert darf das nicht:
-  //  - P0 ist unbenutzt und liest immer HIGH. Ist es LOW (z. B. 0x00 bei
-  //    einer gestoerten Abfrage), wird der Wert verworfen.
-  //  - Der Taster muss bei zwei Abfragen in Folge gedrueckt sein.
-  static unsigned long letzteIoAbfrage = 0;
-  static uint8_t       tasterGedrueckt = 0;   // Abfragen in Folge mit gedruecktem Taster
-  if (jetzt - letzteIoAbfrage >= 20) {
-    letzteIoAbfrage = jetzt;
-    uint8_t io = ioLesen();
-    if (io & (1 << P_PRUEF)) {
-      if (io & (1 << P_TASTER)) {
-        tasterGedrueckt = 0;
-      } else if (tasterGedrueckt < 2 && ++tasterGedrueckt == 2) {
-        Serial.println(F("Innentaster gedrueckt"));
-        freigeben();
-      }
-    }
-  }
+  innentasterBedienen(jetzt);
 
   // Lebenszeichen an die Kamera
   static unsigned long letzteZustandsMeldung = 0;
@@ -648,46 +743,6 @@ void loop() {
     zustandSenden();
   }
 
-  bool belegtJetzt = durchgangBelegt();
-  if (belegtJetzt) letzteBelegung = millis();
-
-  // Zeiten im Zustand nur ueber imZustandSeit() messen, nie ueber "jetzt" -
-  // Begruendung siehe dort.
-  switch (zustand) {
-
-    case SCHARF:
-      if (!melodieLaeuft) tonAus();
-      if (belegtJetzt) {
-        setzeZustand(ALARM);
-      } else if (neueStoerung()) {
-        Serial.println(F("Alarm wegen Sensorstoerung"));
-        setzeZustand(ALARM);
-      }
-      break;
-
-    case FREI: {
-      // FREI haelt MINDESTENS FREIGABE_MS, egal was die Sensoren sehen -
-      // die Anlage darf waehrend der Freigabe unter keinen Umstaenden ausloesen.
-      unsigned long seit = imZustandSeit();
-      if (!melodieLaeuft) tonAnLeise();  // leiser Dauerton, solange FREI gilt
-      if (seit >= FREIGABE_MAX_MS) {
-        // Sicherheitsnetz: spaetestens jetzt scharf, auch wenn noch jemand drinsteht
-        Serial.println(F("Freigabe abgelaufen (Hoechstdauer)"));
-        setzeZustand(SCHARF);
-      } else if (seit >= FREIGABE_MS && millis() - letzteBelegung >= FREI_RUHE_MS) {
-        // Nach der Mindestzeit erst scharf schalten, wenn der Durchgang eine
-        // Weile leer ist - sonst schlaegt der Sensor sofort beim Umschalten an.
-        Serial.println(F("Freigabe abgelaufen"));
-        setzeZustand(SCHARF);
-      }
-      break;
-    }
-
-    case ALARM:
-      if (!melodieLaeuft) piepMuster(150, 150);
-      if (imZustandSeit() >= ALARM_MS) setzeZustand(SCHARF);
-      break;
-  }
-
+  zustandBedienen();
   melodieBedienen();
 }
