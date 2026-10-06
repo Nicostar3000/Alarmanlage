@@ -8,7 +8,7 @@
 | Sketch ESP32-CAM (Kameraknoten) | `neu/kameraknoten/kameraknoten.ino` |
 | Ausführliche Doku | `neu/projektdokumentation.md` |
 | Kurzfassung Verkabelung | `neu/anleitung.md` |
-| Steckanleitung Kabel für Kabel | `neu/steckanleitung( neu.md` |
+| Steckanleitung Kabel für Kabel | `neu/steckanleitung.md` |
 
 Sonst noch:
 

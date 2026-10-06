@@ -294,7 +294,7 @@ HC-SR04 ECHO ──[ 1 kΩ ]──┬── NodeMCU (D5 / D6 / D7 / D0)
 > - Vor jeder Änderung an der Verkabelung **USB abziehen**.
 
 Die komplette Kabel-für-Kabel-Anleitung steht in
-[`neu/steckanleitung( neu.md`](neu/steckanleitung(%20neu.md).
+[`neu/steckanleitung.md`](neu/steckanleitung.md).
 
 ---
 
@@ -402,7 +402,7 @@ Alarmanlage/
 │   ├── alarmanlage_hauptknoten/ Sketch ESP8266
 │   ├── kameraknoten/            Sketch ESP32-CAM
 │   ├── anleitung.md             Kurzfassung Verkabelung
-│   ├── steckanleitung( neu.md   Kabel für Kabel
+│   ├── steckanleitung.md        Kabel für Kabel
 │   └── projektdokumentation.md  ausführliche Doku
 ├── CameraWebServerScript/       Espressif-Beispiel, nur zum Kameratest
 ├── Mats,Nico/                   alte Variante (2× ESP8266, ESP-NOW)

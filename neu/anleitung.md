@@ -67,10 +67,10 @@ Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
 > **D3 ist am NodeMCU auch die FLASH-Taste (GPIO0).** Beim Programmieren
 > kann die Verbindung stören – zieh den Draht von D3 ab, wenn ein Upload
-> nicht anlaufen will. Außerdem prüft der ESP8266 den Pin beim Start: Ist der
-> ESP32-CAM stromlos, aber verbunden, kann der Hauptknoten im Upload-Modus
-> hängen bleiben. Am sichersten versorgst du beide Boards aus derselben
-> Quelle.
+> nicht anlaufen will. Außerdem müssen D3 und D4 (GPIO2) beim Start HIGH
+> sein: Ist der ESP32-CAM stromlos, aber verbunden, kann er sie nach unten
+> ziehen, und der Hauptknoten bleibt beim Start hängen. Am sichersten
+> versorgst du beide Boards aus derselben Quelle.
 
 ---
 
@@ -278,4 +278,5 @@ läuft noch das `CameraWebServer`-Beispiel statt `kameraknoten.ino`.
 abziehen. D3 ist auch die FLASH-Taste.
 
 **Hauptknoten startet nicht, solange die Kamera aus ist:** Der stromlose
-ESP32-CAM zieht D3 auf LOW. Beide Boards aus derselben Quelle versorgen.
+ESP32-CAM zieht D3 oder D4 auf LOW. Beide Boards aus derselben Quelle
+versorgen.

@@ -1,6 +1,6 @@
 # Alarmanlage – Projektdokumentation
 
-Stand: 29. September 2026
+Stand: 6. Oktober 2026
 
 ---
 
@@ -73,7 +73,7 @@ als Reserve liegen.
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
 | Taster 4-polig | 2 | Innentaster und Klingelknopf |
 | Breadboard | 1–2 | Aufbau |
-| Jumperkabel M-M und M-W | ~45 | Verkabelung |
+| Jumperkabel M-M und M-W | 52 | Verkabelung (Aufstellung in `steckanleitung.md`) |
 | USB-Kabel (mit Datenleitungen) | 2 | Strom und Programmierung |
 
 Beim zweiten Taster: falls du nur einen hast, tut fürs Erste jeder
@@ -323,10 +323,17 @@ Beide Expander an:
 | SDA | D1 (GPIO5) |
 | SCL | D2 (GPIO4) |
 
-Dann einen I2C-Scanner-Sketch flashen (*Datei → Beispiele → Wire →
-i2c_scanner*). Im Monitor müssen **zwei verschiedene Adressen** auftauchen,
-normalerweise 0x20 und 0x21. Erst wenn das steht, geht es weiter – alles
-Folgende hängt an diesem Bus.
+Dann schon jetzt `alarmanlage_hauptknoten.ino` flashen (Bibliotheken aus
+5.2 müssen installiert sein), Monitor auf 115200 Baud. Der Sketch durchsucht
+beim Start den Bus; unter „Gefundene I2C-Geräte“ müssen **zwei verschiedene
+Adressen** auftauchen, normalerweise 0x20 und 0x21. Dass die Sensoren noch
+`KEIN ECHO` melden, ist egal. Erst wenn die Adressen stehen, geht es weiter –
+alles Folgende hängt an diesem Bus.
+
+Einen fertigen I2C-Scanner-Sketch besser nicht nehmen: Der benutzt die
+Standard-Pins des ESP8266, SDA an D2 und SCL an D1 – genau umgekehrt wie
+hier verkabelt – und findet deshalb nichts. Der Hauptknoten-Sketch kennt die
+richtigen Pins und erkennt sogar vertauscht gesteckte Leitungen.
 
 ### Schritt 5 – Tastenfeld an Expander #1
 
@@ -372,6 +379,13 @@ Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
 `S` auf HIGH schaltet ihn ein. Reagiert dein Modul andersherum, in `tonAn()`
 und `tonAus()` HIGH und LOW tauschen.
 
+Beim KY-012 ist der mittlere Pin meist gar nicht angeschlossen – der Buzzer
+hängt dann direkt zwischen `S` und `−` und zieht seine 20–30 mA aus dem
+RX-Pin. Ein ESP8266-Pin ist für etwa 12 mA ausgelegt. Für den Testaufbau
+geht das in der Regel; beim Festeinbau den Buzzer besser über einen
+Transistor schalten (z. B. BC547 mit 1 kΩ an der Basis) – darüber lässt sich
+später auch eine Sirene ansteuern.
+
 > **Vor jedem Upload auf den ESP8266 das `S`-Kabel von RX abziehen.** Über
 > RX schickt der Rechner den Sketch aufs Board – mit dem Buzzer dran bricht
 > der Upload mit `Timed out waiting for packet header` ab. Nach dem Upload
@@ -381,7 +395,7 @@ und `tonAus()` HIGH und LOW tauschen.
 
 `alarmanlage_hauptknoten.ino` flashen (Buzzer-Kabel dabei ab, danach wieder
 dran), Monitor auf 115200 Baud. Die Sensoren fehlen noch, die
-Grundlinienmessung meldet deshalb Unsinn – egal.
+Grundlinienmessung meldet deshalb für alle vier `KEIN ECHO` – egal.
 
 Jede Taste einmal drücken: bei jedem Druck kommt ein kurzer Piep. Dann
 `1234#` eingeben – es muss der dreistufige Bestätigungston kommen und im
@@ -488,14 +502,14 @@ Drei Drähte, gekreuzt (TX geht auf RX):
 
 Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
-> **D3 ist am NodeMCU auch die FLASH-Taste (GPIO0).** Das hat zwei Folgen:
+> **D3 und D4 sind am NodeMCU Boot-Pins (GPIO0 und GPIO2).** Beide müssen
+> beim Start HIGH sein. Das hat zwei Folgen:
 >
-> - Beim Programmieren kann die Verbindung stören – zieh den Draht von D3 ab,
->   wenn ein Upload nicht anlaufen will.
-> - Der ESP8266 prüft diesen Pin beim Start. Ist der ESP32-CAM stromlos, aber
->   noch verbunden, kann er die Leitung auf LOW ziehen. Dann bleibt der
->   Hauptknoten im Upload-Modus hängen, statt zu starten. Siehe Schritt 15,
->   Test 6.
+> - D3 ist auch die FLASH-Taste. Beim Programmieren kann die Verbindung
+>   stören – zieh den Draht von D3 ab, wenn ein Upload nicht anlaufen will.
+> - Ist der ESP32-CAM stromlos, aber noch verbunden, kann er beide Leitungen
+>   auf LOW ziehen. Dann startet der Hauptknoten nicht, sondern bleibt hängen.
+>   Siehe Schritt 15, Test 6.
 
 ### Schritt 14 – Kameraknoten einrichten
 
@@ -542,10 +556,11 @@ manchen Android-Handys nicht – dann die IP nehmen.
 6. ESP32-CAM weiter ohne Strom lassen, Link-Drähte stecken lassen, am
    Hauptknoten **Reset** drücken → er muss normal starten (`Alarmanlage
    startet` im Monitor). Bleibt der Monitor leer, zieht der stromlose
-   ESP32-CAM D3 auf LOW (siehe Schritt 13). Abhilfe: beide Boards aus
-   derselben Quelle versorgen, damit sie nie getrennt stromlos sind – und den
-   Test dann mit dem gemeinsamen Netzteil wiederholen, mehrmals aus- und
-   einschalten.
+   ESP32-CAM D3 oder D4 auf LOW (siehe Schritt 13). Abhilfe: beide Boards
+   aus derselben Quelle versorgen, damit sie nie getrennt stromlos sind – und
+   den Test dann mit dem gemeinsamen Netzteil wiederholen, mehrmals aus- und
+   einschalten. Auch dann kann es hängen, wenn der ESP32-CAM beim Einschalten
+   langsamer hochkommt als der NodeMCU – deshalb wirklich mehrmals testen.
 
 ---
 
@@ -617,7 +632,7 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 
 | Symptom | Ursache |
 |---|---|
-| Expander nicht gefunden | SDA/SCL vertauscht oder Adresse falsch – Startausgabe des Hauptknotens bzw. I2C-Scanner prüfen, Werte bei `ADR_KEYPAD`/`ADR_IO` eintragen |
+| Expander nicht gefunden | Adresse falsch oder Kabel nicht gesteckt – Startausgabe des Hauptknotens prüfen, Werte bei `ADR_KEYPAD`/`ADR_IO` eintragen. Ein fertiger I2C-Scanner findet hier nichts, siehe Schritt 4 |
 | ESP stirbt oder verhält sich wirr | Expander an 5 V statt 3,3 V – dann liegen 5 V auf dem I2C-Bus |
 | Sensoren zeigen −1 oder Unsinn | GND nicht durchverbunden, oder Sensor bekommt nur 3,3 V statt 5 V |
 | Ständiger Fehlalarm | `SCHWELLE_CM` erhöhen (z. B. 25), oder ein Sensor zeigt auf etwas Bewegliches |
@@ -633,7 +648,7 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |
 | Dashboard zeigt „Keine Verbindung zur Anlage“ | Hauptknoten aus, Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
-| Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 auf LOW – siehe Schritt 15, Test 6 |
+| Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 oder D4 auf LOW – siehe Schritt 15, Test 6 |
 | Board nicht erkannt | siehe 5.4 |
 
 ---
@@ -649,7 +664,13 @@ benannt:
   Wenn du von unterwegs drauf willst, richte WireGuard oder Tailscale auf
   einem Gerät zuhause ein und geh über den Tunnel.
 - Die PIN steht im Klartext im Flash. Wer den ESP in die Hand bekommt und
-  auslesen kann, hat sie. Ein Hash wäre besser.
+  auslesen kann, hat sie. Ein Hash hilft bei 4 Stellen nicht: Die 10.000
+  Möglichkeiten sind in Millisekunden durchgerechnet. Der eigentliche Schutz
+  ist, dass der Hauptknoten innen sitzt – wer ihn ausbauen kann, ist schon
+  drin.
+- Am Tastenfeld gehen 5 Versuche pro Minute. Eine 4-stellige PIN ist so im
+  Schnitt nach rund 17 Stunden erraten, falls jemand so lange ungestört
+  probieren kann.
 - Das Dashboard-Passwort steht ebenfalls im Klartext im Code.
 - Das Kamerabild sieht jeder im WLAN, ohne Passwort. Nur das Freischalten
   ist geschützt.
@@ -668,7 +689,9 @@ benannt:
 
 1. **Zugriff von unterwegs** über WireGuard oder Tailscale statt
    Portweiterleitung.
-2. **PIN als Hash speichern** statt im Klartext.
+2. **Wachsende Sperre am Tastenfeld** – nach jeder weiteren Sperre doppelt
+   so lange warten, dazu eine längere PIN. Das macht Durchprobieren
+   aussichtslos.
 3. **Sabotageschutz** – GY-521 in den Außenkasten. Am Hauptknoten sind alle
    Pins belegt, aber am I2C-Bus ist Platz: der MPU-6050 hängt sich einfach
    mit dazu (Adresse 0x68).
@@ -692,13 +715,15 @@ Alles Aktuelle liegt im Ordner `neu`:
 | `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino` | Sketch für den ESP8266 – Sensoren, Keypad, Alarmlogik |
 | `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard |
 | `anleitung.md` | Kurzfassung der Verkabelung |
-| `steckanleitung( neu.md` | Steckanleitung, Kabel für Kabel |
+| `steckanleitung.md` | Steckanleitung, Kabel für Kabel |
 | `projektdokumentation.md` | dieses Dokument |
 
 Außerhalb von `neu`:
 
 | Datei / Ordner | Inhalt |
 |---|---|
+| `README.md` | Überblick fürs GitHub-Repo mit Diagrammen und 3D-Modellen |
+| `docs/` | Renderings und STL-Modelle, dazu das Python-Skript, das sie erzeugt |
 | `CameraWebServerScript/` | Espressif-Beispiel, nur für den Kameratest in Schritt 2 |
 | `Mats,Nico/keypadknoten`, `Mats,Nico/sensorknoten` | alte Variante mit zwei ESP8266 und ESP-NOW |
 | `Claude outputs/` | Blockschaltbild und Verkabelungsliste für Cirkit Designer |
