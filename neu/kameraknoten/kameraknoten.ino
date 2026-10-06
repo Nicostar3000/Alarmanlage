@@ -210,17 +210,33 @@ void festeIpUebernehmen() {
   delay(200);
   WiFi.config(FESTE_IP, router, maske, dns);
   if (!wlanVerbinden()) {
+    // Sonst bliebe das Dashboard dauerhaft unerreichbar
     Serial.println("Mit fester IP keine Verbindung - ist die Adresse schon vergeben?");
+    Serial.println("Zurueck zur automatisch vergebenen Adresse.");
+    WiFi.disconnect();
+    delay(200);
+    WiFi.config(IPAddress(), IPAddress(), IPAddress());   // 0.0.0.0 = wieder automatisch
+    wlanVerbinden();
   }
 }
 
 // Kuemmert sich auch um den Fall, dass das WLAN erst nach setup() steht.
 void wlanBedienen() {
   static bool          verbunden       = false;
+  static bool          festeIpVersucht = false;
   static bool          mdnsLaeuft      = false;
   static unsigned long letzteIpMeldung = 0;
 
   bool jetztVerbunden = (WiFi.status() == WL_CONNECTED);
+
+  // Feste IP beim ersten Verbinden uebernehmen. Frueher geschah das nur in
+  // setup() - kam das WLAN spaeter als nach 20 s, blieb es dauerhaft bei der
+  // automatisch vergebenen Adresse.
+  if (jetztVerbunden && FESTE_IP_NUTZEN && !festeIpVersucht) {
+    festeIpVersucht = true;
+    festeIpUebernehmen();
+    jetztVerbunden = (WiFi.status() == WL_CONNECTED);
+  }
   if (jetztVerbunden && !verbunden) {
     Serial.print("Dashboard erreichbar unter: http://");
     Serial.println(WiFi.localIP());
@@ -378,9 +394,7 @@ void setup() {
   }
 
   WiFi.mode(WIFI_STA);
-  if (wlanVerbinden() && FESTE_IP_NUTZEN) festeIpUebernehmen();
-
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!wlanVerbinden()) {
     Serial.println("Noch kein WLAN - Dashboard vorerst nicht erreichbar, Klingel geht trotzdem");
   }
 
@@ -391,7 +405,7 @@ void setup() {
   server.begin();
   Serial.println("Webserver laeuft");
 
-  wlanBedienen();   // zeigt die Adresse an, sobald das WLAN steht
+  wlanBedienen();   // feste IP und Adresse anzeigen, sobald das WLAN steht
 }
 
 // ---------- Loop ----------
