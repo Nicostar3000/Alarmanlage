@@ -564,7 +564,8 @@ oder im Browserverlauf. Nach 5 falschen Passwörtern ist das Freischalten
 60 s gesperrt – wie am Tastenfeld.
 
 Das Bild wird nicht als echter Videostream übertragen, sondern die Seite
-holt sich alle 700 ms ein frisches Einzelbild. Das ist deutlich einfacher im
+holt sich laufend ein frisches Einzelbild – das nächste immer erst, wenn das
+vorige angekommen ist, damit sich bei langsamem WLAN nichts staut. Das ist deutlich einfacher im
 Code und blockiert die Verbindung nicht – ein MJPEG-Stream belegt sonst
 dauerhaft einen Socket, und die Zustandsabfrage kommt nicht mehr durch. Für
 eine Türklingel reicht das allemal.
