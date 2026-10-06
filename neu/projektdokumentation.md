@@ -144,12 +144,19 @@ Ein USB-Port liefert 500 mA. Für den Hauptknoten reicht das: NodeMCU rund
 `VIN` ist beim USB-Betrieb mit den 5 V der USB-Buchse verbunden. Falls dein
 Board stattdessen einen Pin `VU` hat (LoLin/NodeMCU v3), nimm den.
 
-Übergangsweise kann auch der ESP32-CAM an der 5-V-Schiene hängen (sein Pin
-`5V`, **nicht** `3V3` oder `VCC`). Dann läuft alles über den USB-Port des
-NodeMCU, und das ist knapp: Beim WLAN-Senden zieht der ESP32-CAM kurz bis
-500 mA. Startet er immer wieder neu oder ist das Dashboard nur zeitweise da,
-braucht er ein eigenes Netzteil. Solange er an der Schiene hängt, nicht
-zusätzlich den Adapter anschließen – ein Board, eine 5-V-Quelle.
+Den ESP32-CAM an die 5-V-Schiene zu hängen (sein Pin `5V`) hat **im Test
+nicht funktioniert**: Die Kamera kam zwar ins WLAN, das Dashboard lief aber
+nicht – über den Adapter sofort. Die Schiene hängt am `VIN` des NodeMCU,
+hinter einer Diode, und alles teilt sich einen USB-Port mit höchstens 500 mA.
+Fürs Verbinden mit dem WLAN reicht das gerade; sobald Bilder gesendet werden,
+zieht der ESP32-CAM kurz bis 500 mA allein, die Spannung bricht ein, und er
+startet neu. Im Router steht er dabei weiter als verbunden, weil er sich nach
+jedem Neustart sofort wieder anmeldet. Deshalb bekommt er seinen Strom über
+den Adapter. Nie beide Wege gleichzeitig – ein Board, eine 5-V-Quelle.
+
+Weil die beiden Boards dann getrennt versorgt werden: Die Kamera muss Strom
+haben, bevor der Hauptknoten startet, oder gleichzeitig (siehe Schritt 13).
+Am einfachsten beide USB-Kabel an dasselbe Mehrfach-Netzteil.
 
 **Alle GND miteinander verbinden** – auch die der beiden Boards
 untereinander. Ohne gemeinsame Masse misst der HC-SR04 Unsinn und die

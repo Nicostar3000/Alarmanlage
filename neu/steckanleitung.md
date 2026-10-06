@@ -405,15 +405,20 @@ IO4   frei  (Blitz-LED)              GND   frei
 | 60 | Adapter-Buchse `5V` | ESP32-CAM `5V` |
 | 61 | Adapter-Buchse `GND` | untere blaue Schiene |
 
-- **oder über die 5-V-Schiene** (dann ohne Kabel 61):
+- **oder über die 5-V-Schiene** (dann ohne Kabel 61) – reicht in der Regel
+  nicht, siehe unten:
 
 | Nr. | Von | Nach |
 |---|---|---|
 | 60 | ESP32-CAM `5V` (**nicht** `3V3`, **nicht** `VCC`) | obere rote Schiene (5 V) |
 
-Bei der Schienen-Variante hängt alles an einem USB-Port. Der ESP32-CAM zieht
-beim WLAN-Senden kurz bis 500 mA – startet er ständig neu, den NodeMCU an ein
-USB-Netzteil hängen statt an den Rechner. Nie beide Wege gleichzeitig.
+Die Schienen-Variante hat **im Test nicht funktioniert**: Die Kamera kam zwar
+ins WLAN, das Dashboard lief aber nicht – über den Adapter sofort. Die Schiene
+hängt am `VIN` des NodeMCU, hinter einer Diode, und alles teilt sich einen
+USB-Port mit höchstens 500 mA. Fürs Verbinden mit dem WLAN reicht das gerade;
+sobald Bilder gesendet werden, zieht der ESP32-CAM kurz bis 500 mA allein, die
+Spannung bricht ein, und er startet neu. Also den Adapter nehmen. Nie beide
+Wege gleichzeitig.
 
 > **Die Buchsen am Adapter sind spiegelverkehrt** zur beschrifteten Rückseite
 > der Kamera. Deshalb: Kamera aufstecken, auf dem Adapter die Ecke mit dem
