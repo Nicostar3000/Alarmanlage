@@ -264,7 +264,7 @@ button:active{background:#0060df}
 .hinweis{color:#8e8e93;font-size:13px;margin-top:8px}
 </style></head><body>
 <h1>Alarmanlage</h1>
-<img id="bild" src="/capture" alt="Kamerabild">
+<img id="bild" alt="Kamerabild">
 <div class="karte">
   <div id="klingelbox"></div>
   <div class="zeile"><span>Zustand</span><span id="status" class="status">...</span></div>
@@ -273,8 +273,13 @@ button:active{background:#0060df}
   <div class="hinweis" id="meldung"></div>
 </div>
 <script>
-function bildNeu(){document.getElementById('bild').src='/capture?t='+Date.now();}
-setInterval(bildNeu,700);
+// Naechstes Bild erst anfordern, wenn das vorige da ist. Mit festem Takt
+// stauten sich bei langsamem WLAN die Anfragen, und /status kam nicht durch.
+const bild=document.getElementById('bild');
+function bildNeu(){bild.src='/capture?t='+Date.now();}
+bild.onload=()=>setTimeout(bildNeu,300);
+bild.onerror=()=>setTimeout(bildNeu,2000);
+bildNeu();
 function zeige(text,klasse){
   const s=document.getElementById('status');
   s.textContent=text;s.className='status '+klasse;
@@ -395,14 +400,27 @@ void loop() {
   linkBedienen();
   wlanBedienen();
 
-  // Klingelknopf
-  static unsigned long entprellt = 0;
-  if (digitalRead(PIN_KLINGEL) == LOW && millis() - entprellt > 1000) {
-    entprellt = millis();
-    klingelAktiv = true;
-    klingelZeit  = millis();
-    hauptLink.println("KLINGEL");
-    Serial.println("Es hat geklingelt");
+  // Klingelknopf, entprellt: zaehlt erst, wenn er 30 ms stabil gedrueckt ist,
+  // und klingelt pro Druck nur einmal. Frueher klingelte es jede Sekunde neu,
+  // solange jemand den Knopf festhielt.
+  static bool          rohVorher     = false;
+  static unsigned long rohSeit       = 0;
+  static bool          gedrueckt     = false;
+  static unsigned long letzteKlingel = 0;
+  bool roh = (digitalRead(PIN_KLINGEL) == LOW);
+  if (roh != rohVorher) {
+    rohVorher = roh;
+    rohSeit   = millis();
+  }
+  if (roh != gedrueckt && millis() - rohSeit >= 30) {
+    gedrueckt = roh;
+    if (gedrueckt && millis() - letzteKlingel > 1000) {
+      letzteKlingel = millis();
+      klingelAktiv  = true;
+      klingelZeit   = millis();
+      hauptLink.println("KLINGEL");
+      Serial.println("Es hat geklingelt");
+    }
   }
 
   if (klingelAktiv && millis() - klingelZeit > KLINGEL_ANZEIGE_MS) {

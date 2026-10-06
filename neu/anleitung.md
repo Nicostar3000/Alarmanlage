@@ -270,9 +270,9 @@ USB-Kabel, anderer Port, oder ein Elko mit 470–1000 µF zwischen `5V` und
 `GND` direkt am Board.
 
 **Dashboard zeigt „Keine Verbindung zur Anlage“ oder Freischalten wirkt
-nicht:** Der Hauptknoten ist aus, die zwei Link-Drähte sind nicht gekreuzt, die GND der Boards sind nicht verbunden,
-oder auf dem ESP32-CAM läuft noch das `CameraWebServer`-Beispiel statt
-`kameraknoten.ino`.
+nicht:** Der Hauptknoten ist aus, die zwei Link-Drähte sind nicht
+gekreuzt, die GND der Boards sind nicht verbunden, oder auf dem ESP32-CAM
+läuft noch das `CameraWebServer`-Beispiel statt `kameraknoten.ino`.
 
 **Upload am ESP8266 startet nicht:** Buzzer-Kabel von RX und Draht von D3
 abziehen. D3 ist auch die FLASH-Taste.
