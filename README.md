@@ -46,6 +46,10 @@ Freigeschaltet wird auf drei Wegen:
 | **Von innen** | Innenseite | Taster |
 | **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
 
+Dazu kommen ein **Ding-Dong** beim Klingeln, ein **Live-Bild** im Browser und
+**Push-Meldungen mit Foto** aufs Handy (ntfy und/oder Telegram), wenn jemand
+klingelt oder der Alarm losgeht.
+
 > **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
 > Hauptknoten. Fällt WLAN, Router oder die Kamera aus, überwacht und
 > alarmiert die Anlage unverändert weiter. Das Dashboard ist Komfort, keine
@@ -177,12 +181,13 @@ flowchart LR
 
     HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
     WEB <-->|WLAN| BROWSER["💻 Browser"]
+    WEB -->|Internet| PUSH["📱 Push<br/>ntfy / Telegram"]
 ```
 
 | Knoten | Aufgabe |
 |---|---|
 | **Hauptknoten** (ESP8266) | Sensoren, Tastenfeld, Buzzer, Innentaster – die komplette Alarmlogik |
-| **Kameraknoten** (ESP32-CAM) | Kamera, Klingelknopf, Webdashboard |
+| **Kameraknoten** (ESP32-CAM) | Kamera, Klingelknopf, Webdashboard, Push-Meldungen |
 
 **Warum zwei Boards?** Der ESP8266 kann keine Kamera (zu wenig RAM, keine
 Schnittstelle). Das 4×4-Tastenfeld würde 8 GPIOs belegen – mit den
@@ -197,10 +202,9 @@ stateDiagram-v2
     [*] --> SCHARF: Start + Grundlinie messen
 
     SCHARF --> ALARM: Sensor löst aus<br/>oder 3 s kein Echo
-    ALARM --> SCHARF: nach 15 s
+    ALARM --> SCHARF: nach 15 s<br/>oder Freigabe (= Alarm aus)
 
     SCHARF --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
-    ALARM --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
 
     FREI --> FREI: erneute Freigabe<br/>(Zeit beginnt von vorn)
     FREI --> SCHARF: ≥ 5 s und Durchgang 2 s frei<br/>oder spätestens nach 20 s
@@ -216,14 +220,16 @@ stateDiagram-v2
 |---|---|
 | Anlage scharf, jemand geht durch | 🔊 Alarm-Piepen, 15 s lang |
 | Richtige PIN | ✅ Bestätigungston, Anlage geht auf **FREI** |
-| Zustand FREI | leiser Dauerton während der gesamten Freigabe |
+| Freigabe während ALARM | nur **Alarm aus**, Anlage bleibt scharf – die nächste Freigabe gibt frei |
+| Zustand FREI | leises Ticken, einmal pro Sekunde |
 | Erste 5 s nach Freigabe | kein Alarm, egal was die Sensoren sehen |
 | Nach 5 s | schärft, sobald der Durchgang 2 s am Stück frei ist |
 | Nach 20 s | schärft **auf jeden Fall** |
 | 5× falsche PIN | Tastenfeld 60 s gesperrt |
 | 5× falsches Dashboard-Passwort | Freischalten im Dashboard 60 s gesperrt |
 | Sensor 3 s ohne Echo (abgedeckt, Kabel ab) | 🔊 Alarm, einmal pro Störung |
-| Klingelknopf | drei Töne, Meldung im Dashboard |
+| Klingelknopf | 🔔 Ding-Dong, Meldung im Dashboard, Push mit Foto |
+| Alarm | zusätzlich Push mit Foto |
 
 ### So misst die Anlage
 
@@ -341,7 +347,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und `FESTE_IP` eintragen.
+5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und `FESTE_IP` eintragen, für Push optional `NTFY_THEMA` bzw. `TELEGRAM_TOKEN` und `TELEGRAM_CHAT`. `stream.cpp` muss im selben Ordner wie `kameraknoten.ino` liegen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
@@ -354,23 +360,42 @@ Details, Fehlersuche und Stromversorgung: [`neu/projektdokumentation.md`](neu/pr
 Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 **`http://alarmanlage.local`**.
 
+| Bereich | Was er zeigt |
+|---|---|
+| **Live-Bild** | MJPEG-Stream von Port 81; Auflösung, Kompression und 180°-Drehung unter „Kamera“ einstellbar und gespeichert |
+| **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
+| **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
+| **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung |
+
+- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 läuft sehr flüssig.
+- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt automatisch Einzelbilder.
+- Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
+
 | Adresse | Zweck |
 |---|---|
 | `/` | Bedienseite |
+| `:81/stream` | Live-Bild (MJPEG) |
 | `/capture` | einzelnes JPEG |
-| `/status` | Zustand, Verbindung und Klingel als JSON |
-| `/freigeben` | Freigabe auslösen (POST, Feld `pw`) |
+| `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
+| `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
+| `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
 
-Das Bild kommt nicht als Videostream, sondern die Seite holt sich laufend ein
-frisches Einzelbild – das nächste immer erst, wenn das vorige angekommen ist.
-Das blockiert keine Verbindung, und die Zustandsabfrage (alle 1,5 s) bleibt
-auch bei langsamem WLAN zuverlässig.
+### 📱 Push-Meldungen
 
-- Meldet sich der Hauptknoten 6 s lang nicht, zeigt das Dashboard **„Keine
-  Verbindung zur Anlage“** statt eines veralteten Zustands.
-- Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf.
-- Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am
-  Tastenfeld.
+Bei Klingel und Alarm kommt eine Meldung **mit Foto** aufs Handy, außerdem
+eine Warnung, wenn der Hauptknoten nicht mehr antwortet. Eingebaut sind zwei
+Dienste – einer reicht, beide gehen auch:
+
+| Dienst | Einrichtung | Im Sketch |
+|---|---|---|
+| **ntfy** | App installieren, ein Thema mit langem, zufälligem Namen abonnieren – kein Konto nötig | `NTFY_THEMA` |
+| **Telegram** | Bot bei `@BotFather` anlegen, eigene Chat-ID z. B. über `@userinfobot`, dem Bot einmal schreiben | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` |
+
+E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
+kommt oft verzögert an. Schritt für Schritt steht alles in der
+[Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
+
+> ⚠️ Echte Zugangsdaten (WLAN, Token, Thema) **nicht** ins Repo hochladen.
 
 ---
 
@@ -390,6 +415,10 @@ Die wichtigsten Werte im Sketch des Hauptknotens:
 | `STOERUNG_MS` | 3 s | so lange ohne Echo, bis es Alarm gibt |
 | `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
 | `SPERRE_MS` | 60 s | Sperrdauer |
+| `KLINGEL_DING_HZ` / `KLINGEL_DONG_HZ` | 659 / 523 Hz | Tonhöhen des Ding-Dong; 0 = ohne Tonhöhe |
+| `FREI_TICK_MS` / `FREI_TICK_PAUSE_MS` | 30 ms / 1 s | Freizeichen; `FREI_TICK_MS = 0` = aus |
+| `BUZZER_LEISE_PWM` | 80 | Lautstärke des Ticks (1–1023) |
+| `PASSIV_HZ` | 0 | bei passivem Buzzer die Tonhöhe, z. B. 2000 |
 
 Im Sketch des Kameraknotens:
 
@@ -400,6 +429,9 @@ Im Sketch des Kameraknotens:
 | `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
 | `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
 | `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
+| `NTFY_THEMA` | leer = aus | Push über ntfy |
+| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
+| `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
 
 ---
 
@@ -413,10 +445,11 @@ Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
 - Der Buzzer ist ein Signalgeber, keine Sirene.
 - Bei Stromausfall ist die Anlage aus.
 - Ultraschall reagiert auf Temperatur; die Grundlinie kann driften.
-- Es wird nichts aufgezeichnet.
+- Nichts wird dauerhaft gespeichert: Die Ereignisliste hält die letzten 10 bis zum Neustart, Fotos gibt es nur in den Push-Meldungen.
+- Push-Meldungen prüfen das Server-Zertifikat nicht (`setInsecure()`) – verschlüsselt, aber nicht gegen gezieltes Dazwischenschalten geschützt.
 
-Ideen für Ausbaustufen (Sabotageschutz, Sirene per Relais, Bilder auf SD,
-Türkontakt, Ereignis-Log) stehen in der
+Ideen für Ausbaustufen (Sabotageschutz, Sirene per Relais, Status-LED,
+Nachtmodus, Gäste-PIN, Bilder auf SD, Türkontakt) stehen in der
 [Projektdokumentation](neu/projektdokumentation.md#11-ausbaustufen).
 
 ---
@@ -433,7 +466,7 @@ Alarmanlage/
 │   └── modelle_erzeugen.py      Generator für Modelle und Bilder
 ├── neu/                         ✅ aktueller Stand
 │   ├── alarmanlage_hauptknoten/ Sketch ESP8266
-│   ├── kameraknoten/            Sketch ESP32-CAM
+│   ├── kameraknoten/            Sketch ESP32-CAM (mit stream.cpp)
 │   ├── anleitung.md             Kurzfassung Verkabelung
 │   ├── steckanleitung.md        Kabel für Kabel
 │   └── projektdokumentation.md  ausführliche Doku

@@ -364,7 +364,8 @@ in den Widerstand hinein.
 
 ## Teil 11 – Kameraknoten (7 Kabel)
 
-Geflasht wird `kameraknoten/kameraknoten.ino` – nicht das
+Geflasht wird `kameraknoten/kameraknoten.ino` (mit `stream.cpp` im selben
+Ordner) – nicht das
 `CameraWebServer`-Beispiel, das spricht nicht mit dem Hauptknoten.
 
 Zum Hochladen sitzt die Kamera auf ihrem USB-Adapter. Für den Betrieb nimmst
