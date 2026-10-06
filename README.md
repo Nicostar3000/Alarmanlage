@@ -437,7 +437,7 @@ Alarmanlage/
 ├── Claude outputs/              Blockschaltbild, Verkabelungsliste
 └── archiv/                      ältere Stände, nicht mehr verwenden
 ```
-
+ 
 ---
 
 <div align="center">
