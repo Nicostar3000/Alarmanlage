@@ -133,7 +133,8 @@ char          eingabe[9];
 uint8_t       eingabeLaenge = 0;
 unsigned long letzteTaste   = 0;
 uint8_t       fehlversuche  = 0;
-unsigned long gesperrtBis   = 0;
+bool          gesperrt      = false;
+unsigned long gesperrtSeit  = 0;
 
 String linkPuffer  = "";
 String dashboardIp = "";
@@ -463,11 +464,15 @@ void keypadBedienen() {
   char taste = keypad.getKey();
   if (!taste) return;
 
-  if ((long)(gesperrtBis - jetzt) > 0) {
+  // Nicht ueber einen Endzeitpunkt pruefen: Ein Vergleich mit dem Startwert 0
+  // kippt, sobald millis() nach ca. 24,8 Tagen ueber 2^31 steigt - dann galt
+  // das Tastenfeld fuer weitere 24,8 Tage als gesperrt.
+  if (gesperrt && jetzt - gesperrtSeit < SPERRE_MS) {
     Serial.println(F("Tastenfeld gesperrt"));
     tonFehler();
     return;
   }
+  gesperrt = false;
 
   letzteTaste = jetzt;
 
@@ -490,7 +495,8 @@ void keypadBedienen() {
       eingabeLoeschen();
       tonFehler();
       if (fehlversuche >= MAX_FEHLVERSUCHE) {
-        gesperrtBis  = jetzt + SPERRE_MS;
+        gesperrt     = true;
+        gesperrtSeit = jetzt;
         fehlversuche = 0;
         Serial.println(F("Zu viele Fehlversuche - Tastenfeld 60 s gesperrt"));
       }
