@@ -51,7 +51,8 @@ const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 // ------------------------------
 
-const unsigned long IP_MELDEN_MS = 10000;   // IP regelmaessig melden, falls der ESP8266 spaeter startet
+const unsigned long IP_MELDEN_MS    = 10000;  // IP regelmaessig melden, falls der ESP8266 spaeter startet
+const unsigned long LINK_TIMEOUT_MS = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
 
 // Pins
 const int PIN_KLINGEL = 15;   // Taster gegen GND
@@ -80,6 +81,8 @@ WebServer server(80);
 HardwareSerial hauptLink(1);   // nicht "link" nennen - so heisst schon eine Systemfunktion
 
 uint8_t anlagenZustand = 0;          // 0 SCHARF, 1 FREI, 2 ALARM
+bool    zustandBekannt = false;      // schon eine gueltige Meldung vom ESP8266 bekommen
+unsigned long letzteZustandsMeldung = 0;
 unsigned long klingelZeit = 0;
 bool klingelAktiv = false;
 String linkPuffer = "";
@@ -135,6 +138,13 @@ bool kameraStarten() {
 }
 
 // ---------- Verbindung zum ESP8266 ----------
+// Der Hauptknoten meldet seinen Zustand alle 2 s. Bleibt das aus, ist er
+// aus, abgesteckt oder die Leitung ist unterbrochen - dann darf das
+// Dashboard keinen alten Zustand mehr anzeigen.
+bool hauptknotenVerbunden() {
+  return zustandBekannt && millis() - letzteZustandsMeldung < LINK_TIMEOUT_MS;
+}
+
 void freigabeSenden() {
   hauptLink.println("FREI");
   Serial.println("Freigabe an ESP8266 gesendet");
@@ -145,8 +155,13 @@ void linkBedienen() {
     char c = hauptLink.read();
     if (c == '\n') {
       linkPuffer.trim();
-      if (linkPuffer.startsWith("Z:")) {
-        anlagenZustand = linkPuffer.substring(2).toInt();
+      // Nur "Z:0" bis "Z:2" annehmen. Stoerungen auf der Leitung ergaben
+      // mit toInt() sonst 0 = "Scharf" und galten als Lebenszeichen.
+      if (linkPuffer.length() == 3 && linkPuffer.startsWith("Z:") &&
+          linkPuffer[2] >= '0' && linkPuffer[2] <= '2') {
+        anlagenZustand        = linkPuffer[2] - '0';
+        zustandBekannt        = true;
+        letzteZustandsMeldung = millis();
         Serial.printf("Zustand vom ESP8266: %d\n", anlagenZustand);
       }
       linkPuffer = "";
@@ -240,6 +255,7 @@ img{width:100%;max-width:640px;border-radius:12px;background:#000;display:block}
 .scharf{background:#2d4a2d;color:#9fe1a0}
 .frei{background:#4a4522;color:#f0d97b}
 .alarm{background:#4a2626;color:#ff9a9a}
+.weg{background:#3a3a3c;color:#aeaeb2}
 .klingel{background:#1e3a5f;color:#8fc4ff;padding:12px;border-radius:8px;margin-bottom:12px}
 input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #48484a;
  background:#3a3a3c;color:#eee;box-sizing:border-box}
@@ -259,16 +275,19 @@ button:active{background:#0060df}
 <script>
 function bildNeu(){document.getElementById('bild').src='/capture?t='+Date.now();}
 setInterval(bildNeu,700);
+function zeige(text,klasse){
+  const s=document.getElementById('status');
+  s.textContent=text;s.className='status '+klasse;
+}
 function status(){
   fetch('/status').then(r=>r.json()).then(d=>{
     const namen=['Scharf','Freigegeben','ALARM'];
     const klassen=['scharf','frei','alarm'];
-    const s=document.getElementById('status');
-    s.textContent=namen[d.zustand]||'?';
-    s.className='status '+(klassen[d.zustand]||'');
+    if(d.verbunden) zeige(namen[d.zustand]||'?',klassen[d.zustand]||'');
+    else zeige('Keine Verbindung zur Anlage','weg');
     document.getElementById('klingelbox').innerHTML=
       d.klingel?'<div class="klingel">Es hat geklingelt</div>':'';
-  }).catch(()=>{});
+  }).catch(()=>zeige('Dashboard nicht erreichbar','weg'));
 }
 setInterval(status,1500);status();
 function frei(){
@@ -301,6 +320,7 @@ void handleCapture() {
 
 void handleStatus() {
   String json = "{\"zustand\":" + String(anlagenZustand) +
+                ",\"verbunden\":" + (hauptknotenVerbunden() ? "true" : "false") +
                 ",\"klingel\":" + (klingelAktiv ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
@@ -330,7 +350,11 @@ void handleFreigeben() {
   pwFehlversuche = 0;
   freigabeSenden();
   klingelAktiv = false;
-  server.send(200, "text/plain", "Freigabe gesendet");
+  if (hauptknotenVerbunden()) {
+    server.send(200, "text/plain", "Freigabe gesendet");
+  } else {
+    server.send(503, "text/plain", "Freigabe gesendet - aber keine Verbindung zur Anlage");
+  }
 }
 
 // ---------- Setup ----------
