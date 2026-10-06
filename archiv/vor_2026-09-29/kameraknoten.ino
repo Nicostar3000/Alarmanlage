@@ -1,0 +1,274 @@
+/*
+  Alarmanlage - Kameraknoten
+  ESP32-CAM (AI-Thinker) mit Webdashboard, Klingelknopf und Kamerabild.
+
+  Aufgaben:
+    - Kamerabild im Browser anzeigen
+    - Klingelknopf: meldet sich im Dashboard
+    - Freischalten aus der Ferne ueber das Dashboard
+
+  Der ESP32-CAM ist NICHT fuer den Alarm zustaendig. Die Alarmlogik liegt
+  komplett im ESP8266, damit die Anlage auch ohne Router und Internet
+  weiterlaeuft. Dieses Board ist reiner Komfort.
+
+  Verbindung zum ESP8266 (zwei Draehte plus GND):
+    ESP32-CAM GPIO14 (TX) --> ESP8266 D3 (GPIO0, RX)
+    ESP32-CAM GPIO13 (RX) <-- ESP8266 D4 (GPIO2, TX)
+    GND beider Boards verbinden
+
+  Board in der IDE: "AI Thinker ESP32-CAM"
+  Partition Scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
+*/
+
+#include "esp_camera.h"
+#include <WiFi.h>
+#include <WebServer.h>
+
+// ---------- Anpassen ----------
+const char* WLAN_SSID     = "DEIN_WLAN";
+const char* WLAN_PASSWORT = "DEIN_WLAN_PASSWORT";
+const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten
+const unsigned long KLINGEL_ANZEIGE_MS = 60000;  // Klingeln 60 s im Dashboard zeigen
+// ------------------------------
+
+// Pins
+const int PIN_KLINGEL = 15;   // Taster gegen GND
+const int PIN_LINK_TX = 14;   // zum ESP8266
+const int PIN_LINK_RX = 13;   // vom ESP8266
+
+// Kamerapins AI-Thinker ESP32-CAM
+#define PWDN_GPIO_NUM     32
+#define RESET_GPIO_NUM    -1
+#define XCLK_GPIO_NUM      0
+#define SIOD_GPIO_NUM     26
+#define SIOC_GPIO_NUM     27
+#define Y9_GPIO_NUM       35
+#define Y8_GPIO_NUM       34
+#define Y7_GPIO_NUM       39
+#define Y6_GPIO_NUM       36
+#define Y5_GPIO_NUM       21
+#define Y4_GPIO_NUM       19
+#define Y3_GPIO_NUM       18
+#define Y2_GPIO_NUM        5
+#define VSYNC_GPIO_NUM    25
+#define HREF_GPIO_NUM     23
+#define PCLK_GPIO_NUM     22
+
+WebServer server(80);
+HardwareSerial link(1);
+
+uint8_t anlagenZustand = 0;          // 0 SCHARF, 1 FREI, 2 ALARM
+unsigned long klingelZeit = 0;
+bool klingelAktiv = false;
+String linkPuffer = "";
+
+// ---------- Kamera ----------
+bool kameraStarten() {
+  camera_config_t config;
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer   = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+
+  if (psramFound()) {
+    config.frame_size   = FRAMESIZE_VGA;   // 640x480
+    config.jpeg_quality = 12;
+    config.fb_count     = 2;
+  } else {
+    config.frame_size   = FRAMESIZE_QVGA;  // 320x240
+    config.jpeg_quality = 15;
+    config.fb_count     = 1;
+  }
+
+  esp_err_t err = esp_camera_init(&config);
+  if (err != ESP_OK) {
+    Serial.printf("Kamera-Fehler 0x%x\n", err);
+    return false;
+  }
+  return true;
+}
+
+// ---------- Verbindung zum ESP8266 ----------
+void freigabeSenden() {
+  link.println("FREI");
+  Serial.println("Freigabe an ESP8266 gesendet");
+}
+
+void linkBedienen() {
+  while (link.available()) {
+    char c = link.read();
+    if (c == '\n') {
+      linkPuffer.trim();
+      if (linkPuffer.startsWith("Z:")) {
+        anlagenZustand = linkPuffer.substring(2).toInt();
+        Serial.printf("Zustand vom ESP8266: %d\n", anlagenZustand);
+      }
+      linkPuffer = "";
+    } else if (c != '\r' && linkPuffer.length() < 32) {
+      linkPuffer += c;
+    }
+  }
+}
+
+// ---------- Webseiten ----------
+const char SEITE[] PROGMEM = R"HTML(
+<!DOCTYPE html><html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alarmanlage</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#1c1c1e;color:#eee}
+h1{font-size:20px;font-weight:500;margin:0 0 16px}
+img{width:100%;max-width:640px;border-radius:12px;background:#000;display:block}
+.karte{background:#2c2c2e;border-radius:12px;padding:16px;margin:16px 0;max-width:640px}
+.zeile{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.status{font-weight:500;padding:4px 12px;border-radius:999px;font-size:14px}
+.scharf{background:#2d4a2d;color:#9fe1a0}
+.frei{background:#4a4522;color:#f0d97b}
+.alarm{background:#4a2626;color:#ff9a9a}
+.klingel{background:#1e3a5f;color:#8fc4ff;padding:12px;border-radius:8px;margin-bottom:12px}
+input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #48484a;
+ background:#3a3a3c;color:#eee;box-sizing:border-box}
+button{background:#0a84ff;border:none;font-weight:500;cursor:pointer;width:100%;margin-top:8px}
+button:active{background:#0060df}
+.hinweis{color:#8e8e93;font-size:13px;margin-top:8px}
+</style></head><body>
+<h1>Alarmanlage</h1>
+<img id="bild" src="/capture" alt="Kamerabild">
+<div class="karte">
+  <div id="klingelbox"></div>
+  <div class="zeile"><span>Zustand</span><span id="status" class="status">...</span></div>
+  <input id="pw" type="password" placeholder="Passwort" autocomplete="current-password">
+  <button onclick="frei()">Freischalten</button>
+  <div class="hinweis" id="meldung"></div>
+</div>
+<script>
+function bildNeu(){document.getElementById('bild').src='/capture?t='+Date.now();}
+setInterval(bildNeu,700);
+function status(){
+  fetch('/status').then(r=>r.json()).then(d=>{
+    const namen=['Scharf','Freigegeben','ALARM'];
+    const klassen=['scharf','frei','alarm'];
+    const s=document.getElementById('status');
+    s.textContent=namen[d.zustand]||'?';
+    s.className='status '+(klassen[d.zustand]||'');
+    document.getElementById('klingelbox').innerHTML=
+      d.klingel?'<div class="klingel">Es hat geklingelt</div>':'';
+  }).catch(()=>{});
+}
+setInterval(status,1500);status();
+function frei(){
+  const pw=document.getElementById('pw').value;
+  fetch('/freigeben?pw='+encodeURIComponent(pw)).then(r=>r.text()).then(t=>{
+    document.getElementById('meldung').textContent=t;status();
+  });
+}
+</script></body></html>
+)HTML";
+
+void handleRoot() {
+  server.send_P(200, "text/html", SEITE);
+}
+
+void handleCapture() {
+  camera_fb_t *fb = esp_camera_fb_get();
+  if (!fb) {
+    server.send(500, "text/plain", "Kein Bild");
+    return;
+  }
+  server.setContentLength(fb->len);
+  server.send(200, "image/jpeg", "");
+  server.sendContent((const char *)fb->buf, fb->len);
+  esp_camera_fb_return(fb);
+}
+
+void handleStatus() {
+  String json = "{\"zustand\":" + String(anlagenZustand) +
+                ",\"klingel\":" + (klingelAktiv ? "true" : "false") + "}";
+  server.send(200, "application/json", json);
+}
+
+void handleFreigeben() {
+  if (server.arg("pw") != DASHBOARD_PW) {
+    server.send(403, "text/plain", "Passwort falsch");
+    return;
+  }
+  freigabeSenden();
+  klingelAktiv = false;
+  server.send(200, "text/plain", "Freigabe gesendet");
+}
+
+// ---------- Setup ----------
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  Serial.println("\nKameraknoten startet");
+
+  pinMode(PIN_KLINGEL, INPUT_PULLUP);
+  link.begin(9600, SERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX);
+
+  if (!kameraStarten()) {
+    Serial.println("Kamera laesst sich nicht starten - Neustart in 5 s");
+    delay(5000);
+    ESP.restart();
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WLAN_SSID, WLAN_PASSWORT);
+  Serial.print("Verbinde mit WLAN");
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Dashboard erreichbar unter: http://");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("Kein WLAN - Dashboard nicht erreichbar, Klingel geht trotzdem");
+  }
+
+  server.on("/", handleRoot);
+  server.on("/capture", handleCapture);
+  server.on("/status", handleStatus);
+  server.on("/freigeben", handleFreigeben);
+  server.begin();
+  Serial.println("Webserver laeuft");
+}
+
+// ---------- Loop ----------
+void loop() {
+  server.handleClient();
+  linkBedienen();
+
+  // Klingelknopf
+  static unsigned long entprellt = 0;
+  if (digitalRead(PIN_KLINGEL) == LOW && millis() - entprellt > 1000) {
+    entprellt = millis();
+    klingelAktiv = true;
+    klingelZeit  = millis();
+    link.println("KLINGEL");
+    Serial.println("Es hat geklingelt");
+  }
+
+  if (klingelAktiv && millis() - klingelZeit > KLINGEL_ANZEIGE_MS) {
+    klingelAktiv = false;
+  }
+}

@@ -1,0 +1,8 @@
+# Windows
+Thumbs.db
+desktop.ini
+
+# Arduino-Build-Ausgaben
+build/
+*.bin
+*.elf
