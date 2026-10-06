@@ -510,8 +510,9 @@ Im Sketch `kameraknoten/kameraknoten.ino` eintragen – **nicht** im
 ablesen, welche Adresse das WLAN automatisch vergibt, z. B. `192.168.0.37`.
 Für `FESTE_IP` die ersten drei Zahlen übernehmen und als letzte eine nehmen,
 die kein anderes Gerät benutzt, z. B. `192.168.0.250`. Router, Netzmaske und
-DNS holt sich der Sketch selbst. Passt `FESTE_IP` nicht zum WLAN, meldet er
-das im Monitor und bleibt bei der automatischen Adresse. In einem Schul- oder
+DNS holt sich der Sketch selbst. Passt `FESTE_IP` nicht zum WLAN oder kommt
+mit ihr keine Verbindung zustande (Adresse schon vergeben), meldet er das im
+Monitor und bleibt bei der automatischen Adresse. In einem Schul- oder
 Firmennetz keine feste IP vergeben, ohne die IT zu fragen.
 
 Flashen, Monitor auf 115200 Baud. Beim Start zeigt er die IP-Adresse:
