@@ -31,6 +31,8 @@ Freigeschaltet wird auf drei Wegen:
 | Erneute Freigabe während FREI | die Zeit beginnt von vorn |
 | Innentaster gedrückt | wie richtige PIN |
 | 5× falsche PIN | Tastenfeld 60 s gesperrt |
+| Ein Sensor liefert 3 s lang kein Echo (abgedeckt, abgesteckt) | Alarm, einmal pro Störung |
+| Ein Sensor hat schon beim Start kein Echo | wird nicht überwacht, Meldung im Monitor |
 | Klingelknopf gedrückt | drei Töne, Meldung im Dashboard |
 | Im Dashboard freigeschaltet | wie richtige PIN |
 
@@ -456,6 +458,8 @@ Vorhänge in der Messlinie stören – Sensor dann versetzen.
    schärft danach, sobald der Durchgang 2 s frei ist, spätestens nach 20 s
    (Monitor: `Freigabe abgelaufen`, `>> SCHARF`). Der leise Ton hört dann auf.
 6. Fünfmal eine falsche PIN → Tastenfeld ist 60 s gesperrt.
+7. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm, im Monitor
+   `Sensor x: seit 3 s kein Echo`. Tuch weg → `Echo wieder da`.
 
 Ab hier funktioniert die Alarmanlage vollständig. Alles Weitere ist Zugabe.
 
@@ -577,6 +581,7 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | `FREIGABE_MAX_MS` | spätestens dann wird wieder scharf, Standard 20 s |
 | `BUZZER_LEISE_PWM` | Lautstärke des Dauertons während FREI (0–1023), Standard 80 |
 | `ALARM_MS` | wie lange der Alarm läuft, Standard 15 s |
+| `STOERUNG_MS` | wie lange ein Sensor ohne Echo sein darf, bis es Alarm gibt, Standard 3 s |
 | `MAX_FEHLVERSUCHE` | Fehlversuche bis zur Sperre, Standard 5 |
 | `SPERRE_MS` | Sperrdauer, Standard 60 s |
 | `ADR_KEYPAD` / `ADR_IO` | I2C-Adressen der Expander |
@@ -603,6 +608,8 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Sensoren zeigen −1 oder Unsinn | GND nicht durchverbunden, oder Sensor bekommt nur 3,3 V statt 5 V |
 | Ständiger Fehlalarm | `SCHWELLE_CM` erhöhen (z. B. 25), oder ein Sensor zeigt auf etwas Bewegliches |
 | Alarm löst nie aus | Grundlinie wurde gemessen, während etwas im Weg stand – frei räumen, Reset |
+| Beim Start `Sensor x: KEIN ECHO - wird NICHT ueberwacht` | Sensor falsch verkabelt oder Gegenseite schluckt den Schall – prüfen, Reset |
+| Alarm, im Monitor `seit 3 s kein Echo` | Sensor abgedeckt, Kabel locker oder Sensor verrutscht |
 | Keypad meldet falsche Tasten | `zeilenPins` und `spaltenPins` im Sketch tauschen |
 | Buzzer stumm oder klickt nur | Passiver Buzzer – in `tonAn()`/`tonAus()` `tone()`/`noTone()` statt `digitalWrite()` verwenden |
 | Leiser Dauerton bei FREI ist laut oder knarzt | `BUZZER_LEISE_PWM` ändern – manche aktiven Buzzer lassen sich per PWM kaum leiser machen |

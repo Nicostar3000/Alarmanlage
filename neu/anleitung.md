@@ -244,6 +244,13 @@ zeigt auf etwas Bewegliches.
 **Alarm löst gar nicht aus:** Grundlinie wurde gemessen, während etwas im
 Weg stand. Durchgang frei räumen, Reset drücken.
 
+**Beim Start `KEIN ECHO - wird NICHT ueberwacht`:** Dieser Sensor ist falsch
+verkabelt oder bekommt keinen Schall zurück. Prüfen, dann Reset.
+
+**Alarm mit `seit 3 s kein Echo` im Monitor:** Ein Sensor ist abgedeckt, ein
+Kabel locker oder der Sensor verrutscht. Das ist Absicht – so fällt auf, wenn
+jemand einen Sensor zuhält.
+
 **Keypad reagiert falsch:** `zeilenPins` und `spaltenPins` im Sketch
 tauschen.
 
