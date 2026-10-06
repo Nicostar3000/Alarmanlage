@@ -39,7 +39,7 @@ der der D1-Pin steckt.
 ## Zwei Sorten Jumper – nicht verwechseln
 
 **Jumper-Kabel** sind die bunten Verbindungsdrähte. Davon brauchst du gut 50
-Stück:
+Stück (Aufstellung am Ende):
 
 - **Male-Male**: an beiden Enden ein Stift, für Breadboard zu Breadboard
 - **Female-Male**: ein Stift, eine Buchse, für Module mit Stiftleiste
@@ -362,17 +362,50 @@ in den Widerstand hinein.
 
 ---
 
-## Teil 11 – Kameraknoten (5 Kabel)
+## Teil 11 – Kameraknoten (7 Kabel)
 
 Geflasht wird `kameraknoten/kameraknoten.ino` – nicht das
 `CameraWebServer`-Beispiel, das spricht nicht mit dem Hauptknoten.
 
-**Strom zuerst.** Die Signalkabel unten führen keinen Strom. Der ESP32-CAM
-braucht 5 V an seinem Pin `5V` – entweder:
+Zum Hochladen sitzt die Kamera auf ihrem USB-Adapter. Für den Betrieb nimmst
+du sie ab – auf dem Adapter kommst du nicht an die Pins.
 
-- **über sein eigenes USB-Kabel an einem Handyladegerät** (≥ 1 A), wenn die
-  USB-Buchse direkt auf dem Board sitzt – das ist die sicherste Lösung, oder
-- **über die 5-V-Schiene:**
+**Die Pins der Kamera.** Die Beschriftung steht auf der Rückseite; eine Reihe
+beginnt mit `5V`, die andere mit `3V3`:
+
+```
+Reihe mit 5V                         Reihe mit 3V3
+────────────────────────────────     ────────────────────────────────
+5V    ← Kabel 60                     3V3   frei  (nie 5 V hier!)
+GND   ← Kabel 59                     IO16  frei
+IO12  FREI LASSEN!                   IO0   frei
+IO13  ← Kabel 57                     GND   NICHT benutzen!
+IO15  ← Kabel 55                     VCC   frei  (ist ein Ausgang)
+IO14  ← Kabel 58                     U0R   nur für den Monitor, siehe unten
+IO2   frei                           U0T   nur für den Monitor, siehe unten
+IO4   frei  (Blitz-LED)              GND   frei
+```
+
+> **Nur den GND neben 5V benutzen.** Der mit GND beschriftete Pin zwischen
+> IO0 und VCC ist bei manchen Boards kein Masse-Pin. Steckt dort ein
+> GND-Kabel, startet die Kamera nicht – auf dem Adapter merkt man davon
+> nichts.
+>
+> **IO12 frei lassen.** Er liegt direkt neben IO13. Rutscht Kabel 57 einen
+> Pin zu weit, startet die Kamera nicht.
+
+**Strom zuerst.** Die Signalkabel führen keinen Strom. Der ESP32-CAM braucht
+5 V an seinem Pin `5V` – entweder:
+
+- **über den USB-Adapter** (empfohlen): Adapter per USB an ein Netzteil
+  (≥ 1 A) oder den Rechner, und zwei Kabel:
+
+| Nr. | Von | Nach |
+|---|---|---|
+| 60 | Adapter-Buchse `5V` | ESP32-CAM `5V` |
+| 61 | Adapter-Buchse `GND` | untere blaue Schiene |
+
+- **oder über die 5-V-Schiene** (dann ohne Kabel 61):
 
 | Nr. | Von | Nach |
 |---|---|---|
@@ -382,6 +415,12 @@ Bei der Schienen-Variante hängt alles an einem USB-Port. Der ESP32-CAM zieht
 beim WLAN-Senden kurz bis 500 mA – startet er ständig neu, den NodeMCU an ein
 USB-Netzteil hängen statt an den Rechner. Nie beide Wege gleichzeitig.
 
+> **Die Buchsen am Adapter sind spiegelverkehrt** zur beschrifteten Rückseite
+> der Kamera. Deshalb: Kamera aufstecken, auf dem Adapter die Ecke mit dem
+> 5V-Pin markieren, Kamera abziehen. Die Buchse an der Markierung ist 5V, die
+> daneben GND. Gegenprobe: Adapter an USB, zwischen den beiden Buchsen müssen
+> ca. 5 V anliegen.
+
 Dazu kommen fünf Signalverbindungen.
 
 Klingelknopf:
@@ -389,7 +428,7 @@ Klingelknopf:
 | Nr. | Von | Nach |
 |---|---|---|
 | 55 | Taster, Bein 1 | ESP32-CAM `GPIO15` |
-| 56 | Taster, Bein 2 (diagonal) | GND am ESP32-CAM |
+| 56 | Taster, Bein 2 (diagonal) | untere blaue Schiene |
 
 Verbindung zum Hauptknoten – **gekreuzt**, TX geht auf RX:
 
@@ -397,10 +436,14 @@ Verbindung zum Hauptknoten – **gekreuzt**, TX geht auf RX:
 |---|---|---|
 | 57 | ESP8266 `D4` | ESP32-CAM `GPIO13` |
 | 58 | ESP8266 `D3` | ESP32-CAM `GPIO14` |
-| 59 | ESP32-CAM `GND` | untere blaue Schiene |
+| 59 | ESP32-CAM `GND` (**der neben 5V**) | untere blaue Schiene |
 
 Kabel 59 ist die gemeinsame Masse. Ohne sie funktioniert die serielle
 Verbindung nicht, auch wenn beide Boards für sich laufen.
+
+**Seriellen Monitor der Kamera sehen:** zusätzlich Adapter-Buchse `U0R` an
+Pin `U0R` und `U0T` an `U0T` – nicht kreuzen, das tut der Adapter schon. Dann
+COM-Port des Adapters wählen, 115200 Baud, RST an der Kamera drücken.
 
 > **D3 ist am NodeMCU gleichzeitig die FLASH-Taste.** Wenn ein Upload nicht
 > anlaufen will, zieh Kabel 58 kurz ab.
@@ -423,8 +466,8 @@ Beide Boards arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 | Female-Male (Modul zu Brett) | etwa 33 |
 | Widerstände | 8 |
 
-Die Nummern 1 bis 60 umfassen 8 Widerstände, also zusammen **52 Kabel**
-(51, wenn der ESP32-CAM sein eigenes USB-Kabel bekommt und Kabel 60 wegfällt).
+Die Nummern 1 bis 61 umfassen 8 Widerstände. Mit Strom über den Adapter
+sind es zusammen **53 Kabel**, über die 5-V-Schiene 52 (ohne Kabel 61).
 Ein 40er-Set von jeder Sorte reicht.
 
 ---
@@ -444,7 +487,7 @@ Ein 40er-Set von jeder Sorte reicht.
 10. Spannungsteiler, Kabel 27–38
 11. Sensoren, Kabel 39–54
 12. **Alarm testen** – Grundlinie stimmt, Hand im Durchgang löst aus
-13. Kameraknoten, Kabel 55–59
+13. Kameraknoten, Kabel 55–61 (GND neben 5V!)
 14. **Dashboard testen** – und dann den ESP32-CAM abziehen, die Anlage muss
     weiterlaufen
 
