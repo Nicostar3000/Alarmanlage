@@ -38,7 +38,7 @@ der der D1-Pin steckt.
 
 ## Zwei Sorten Jumper – nicht verwechseln
 
-**Jumper-Kabel** sind die bunten Verbindungsdrähte. Davon brauchst du 65
+**Jumper-Kabel** sind die bunten Verbindungsdrähte. Davon brauchst du gut 50
 Stück:
 
 - **Male-Male**: an beiden Enden ein Stift, für Breadboard zu Breadboard
@@ -106,7 +106,7 @@ Ab Werk sind alle drei gesteckt, das ergibt 0x27.
 | Expander | A2 | A1 | A0 | Adresse |
 |---|---|---|---|---|
 | #1 – Tastenfeld | Kappe | Kappe | Kappe | **0x27** |
-| #2 – Buzzer und Taster | Kappe | Kappe | **abziehen** | **0x26** |
+| #2 – Innentaster | Kappe | Kappe | **abziehen** | **0x26** |
 
 Also: **beim zweiten Expander die unterste gelbe Kappe abziehen** – die, die
 am weitesten von der Beschriftung `A2` weg sitzt, direkt über dem Aufdruck
@@ -178,16 +178,26 @@ dasselbe.
 
 Jetzt nicht weiterstecken, sondern prüfen.
 
-Flash den I2C-Scanner (*Datei → Beispiele → Wire → i2c_scanner*), Monitor
-auf 115200 Baud. Es müssen **0x27 und 0x26** erscheinen (bzw. 0x20 und 0x21
-bei der Bauform mit drei Stiften). Der Hauptknoten-Sketch zeigt die
-gefundenen Adressen später bei jedem Start auch selbst an.
+Flash schon jetzt `alarmanlage_hauptknoten.ino`, Monitor auf 115200 Baud. Der
+Sketch durchsucht beim Start den I2C-Bus und listet unter „Gefundene
+I2C-Geräte“ alle Adressen auf. Es müssen **0x27 und 0x26** erscheinen (bzw.
+0x20 und 0x21 bei der Bauform mit drei Stiften). Dass die Sensoren noch
+`KEIN ECHO` melden, ist hier egal.
+
+> Nimm dafür **keinen** fertigen I2C-Scanner-Sketch. Der benutzt die
+> Standard-Pins des ESP8266, SDA an D2 und SCL an D1 – hier ist es genau
+> umgekehrt verkabelt, und der Scanner fände nichts. Der Hauptknoten-Sketch
+> kennt die richtigen Pins und merkt sogar, wenn SDA und SCL vertauscht
+> gesteckt sind.
 
 Erscheint nichts:
 
-- SDA und SCL vertauscht
-- Expander an 5 V statt 3,3 V
+- SDA oder SCL steckt nicht in der Spalte von D1 bzw. D2
+- VCC nicht an der 3,3-V-Schiene
 - GND vergessen
+
+(Vertauschte SDA und SCL sind kein Grund – das erkennt der Sketch und meldet
+`SDA und SCL sind vertauscht gesteckt - laeuft trotzdem`.)
 
 Erscheint nur **eine** Adresse: entweder ist bei einem Expander die
 Verkabelung nicht durchgekommen, oder du hast die Kappe beim falschen
@@ -268,8 +278,8 @@ Im Sketch `alarmanlage_hauptknoten.ino` zuerst die beiden Adresszeilen auf
 deine Werte setzen, dann flashen (Kabel 24 dabei ab, danach wieder dran).
 Monitor auf 115200 Baud.
 
-Die Sensoren fehlen noch, deshalb meldet die Grundlinienmessung Unsinn.
-Egal, das stört jetzt nicht.
+Die Sensoren fehlen noch, deshalb meldet die Grundlinienmessung für alle
+vier `KEIN ECHO - wird NICHT ueberwacht`. Egal, das stört jetzt nicht.
 
 Prüfen:
 
@@ -393,9 +403,13 @@ Kabel 59 ist die gemeinsame Masse. Ohne sie funktioniert die serielle
 Verbindung nicht, auch wenn beide Boards für sich laufen.
 
 > **D3 ist am NodeMCU gleichzeitig die FLASH-Taste.** Wenn ein Upload nicht
-> anlaufen will, zieh Kabel 58 kurz ab. Und: Ist der ESP32-CAM ohne Strom,
-> während Kabel 58 steckt, kann der Hauptknoten beim Start hängen bleiben.
-> Dann Kamera mit Strom versorgen oder Kabel 58 abziehen und Reset drücken.
+> anlaufen will, zieh Kabel 58 kurz ab.
+>
+> **D3 und D4 müssen beim Start des NodeMCU HIGH sein**, sonst startet er
+> nicht. Ist der ESP32-CAM ohne Strom, während Kabel 57 und 58 stecken, kann
+> er beide Leitungen nach unten ziehen, und der Hauptknoten bleibt beim Start
+> hängen. Dann Kamera mit Strom versorgen oder Kabel 57 und 58 abziehen und
+> Reset drücken.
 
 Beide Boards arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
@@ -406,10 +420,12 @@ Beide Boards arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 | Art | Anzahl |
 |---|---|
 | Male-Male (Brett zu Brett) | etwa 20 |
-| Female-Male (Modul zu Brett) | etwa 26 |
+| Female-Male (Modul zu Brett) | etwa 33 |
 | Widerstände | 8 |
 
-Zusammen 59 Kabel. Ein 40er-Set von jeder Sorte reicht bequem.
+Die Nummern 1 bis 60 umfassen 8 Widerstände, also zusammen **52 Kabel**
+(51, wenn der ESP32-CAM sein eigenes USB-Kabel bekommt und Kabel 60 wegfällt).
+Ein 40er-Set von jeder Sorte reicht.
 
 ---
 
@@ -419,7 +435,8 @@ Zusammen 59 Kabel. Ein 40er-Set von jeder Sorte reicht bequem.
 2. Gelbe Kappe bei Expander #2 abziehen
 3. Expander #1, Kabel 6–9
 4. Expander #2, Kabel 10–13
-5. **I2C-Scanner testen** – zwei verschiedene Adressen müssen erscheinen
+5. **I2C testen** (Hauptknoten-Sketch, Startausgabe) – zwei verschiedene
+   Adressen müssen erscheinen
 6. Adressen in den Sketch eintragen
 7. Tastenfeld, Kabel 14–21
 8. Buzzer und Taster, Kabel 22–26
