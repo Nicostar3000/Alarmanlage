@@ -365,6 +365,9 @@ Innentaster: ein Bein an P1, das andere an GND. Der 4-polige Taster hat
 intern zwei fest verbundene Paare – nimm zwei **diagonal**
 gegenüberliegende Beine, dann liegst du garantiert richtig.
 
+P0 bleibt frei. Der Sketch prüft daran, ob die Abfrage des Expanders
+geklappt hat – ein gestörter Lesewert soll die Anlage nicht freigeben.
+
 Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
 `S` auf HIGH schaltet ihn ein. Reagiert dein Modul andersherum, in `tonAn()`
 und `tonAus()` HIGH und LOW tauschen.

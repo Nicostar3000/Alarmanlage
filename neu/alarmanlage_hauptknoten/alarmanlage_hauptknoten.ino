@@ -5,7 +5,7 @@
   ESP8266 mit
     - 4x HC-SR04 direkt am Chip (Echo jeweils ueber Spannungsteiler)
     - PCF8574 #1 (0x20): 4x4-Tastenfeld
-    - PCF8574 #2 (0x21): P1 Innentaster (P0 nicht mehr benutzt)
+    - PCF8574 #2 (0x21): P1 Innentaster (P0 frei lassen, dient als Pruefbit)
     - Aktiver Buzzer direkt an NodeMCU: 3V3, GND, S an RX (GPIO3)
     - Kabelverbindung zum ESP32-CAM ueber D3/D4
 
@@ -100,6 +100,7 @@ const uint8_t PIN_BUZZER  = 3; // RX, direkt am aktiven Buzzer (S-Pin)
 
 // Pins am zweiten Portexpander
 const uint8_t P_TASTER = 1;    // P1, Innentaster gegen Masse
+const uint8_t P_PRUEF  = 0;    // P0, unbenutzt - liest immer HIGH, dient als Pruefbit (nichts anschliessen!)
 
 SoftwareSerial camLink;
 
@@ -620,19 +621,24 @@ void loop() {
   keypadBedienen();
   linkBedienen();
 
-  // Innentaster am zweiten Expander, alle 20 ms abfragen
+  // Innentaster am zweiten Expander, alle 20 ms abfragen. Der Taster gibt
+  // die Anlage frei - ein verfaelschter Lesewert darf das nicht:
+  //  - P0 ist unbenutzt und liest immer HIGH. Ist es LOW (z. B. 0x00 bei
+  //    einer gestoerten Abfrage), wird der Wert verworfen.
+  //  - Der Taster muss bei zwei Abfragen in Folge gedrueckt sein.
   static unsigned long letzteIoAbfrage = 0;
-  static bool          tasterVorher    = false;
-  static unsigned long tasterSperre    = 0;
+  static uint8_t       tasterGedrueckt = 0;   // Abfragen in Folge mit gedruecktem Taster
   if (jetzt - letzteIoAbfrage >= 20) {
     letzteIoAbfrage = jetzt;
-    bool tasterJetzt = !(ioLesen() & (1 << P_TASTER));
-    if (tasterJetzt && !tasterVorher && jetzt - tasterSperre > 300) {
-      tasterSperre = jetzt;
-      Serial.println(F("Innentaster gedrueckt"));
-      freigeben();
+    uint8_t io = ioLesen();
+    if (io & (1 << P_PRUEF)) {
+      if (io & (1 << P_TASTER)) {
+        tasterGedrueckt = 0;
+      } else if (tasterGedrueckt < 2 && ++tasterGedrueckt == 2) {
+        Serial.println(F("Innentaster gedrueckt"));
+        freigeben();
+      }
     }
-    tasterVorher = tasterJetzt;
   }
 
   // Lebenszeichen an die Kamera
