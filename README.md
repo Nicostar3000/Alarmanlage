@@ -287,13 +287,18 @@ HC-SR04 ECHO ──[ 1 kΩ ]──┬── NodeMCU (D5 / D6 / D7 / D0)
 | `GPIO15` | Klingelknopf (gegen GND) |
 | `GPIO13` (RX) | ← NodeMCU `D4` |
 | `GPIO14` (TX) | → NodeMCU `D3` |
-| `GND` | gemeinsame Masse |
-| `5V` | 5 V-Versorgung |
+| `GND` (**der neben 5V**) | gemeinsame Masse |
+| `5V` | 5 V von der `5V`-Buchse des USB-Adapters |
+
+Zum Hochladen sitzt die Kamera auf ihrem USB-Adapter (ESP32-CAM-MB), im
+Betrieb ist sie einzeln verkabelt. Den Strom liefert weiter der Adapter: seine
+Buchsen `5V` und `GND` per Kabel an `5V` der Kamera bzw. an die GND-Schiene.
 
 > ⚠️ **Wichtig**
 > - **Alle GND miteinander verbinden**, auch die der beiden Boards.
 > - **PCF8574 an 3,3 V, nicht an 5 V!** Sonst liegen 5 V auf dem I²C-Bus und der ESP stirbt.
 > - Vor jedem Upload auf den ESP8266 das Buzzer-Kabel von `RX` abziehen.
+> - An der ESP32-CAM **nur den GND neben 5V** benutzen. Der GND zwischen `IO0` und `VCC` ist bei manchen Boards kein Masse-Pin – dann startet die Kamera nicht. `IO12` frei lassen.
 > - `D3` und `D4` sind Boot-Pins und müssen beim Start HIGH sein. Ein stromloser ESP32-CAM kann sie nach unten ziehen – beide Boards aus derselben Quelle versorgen.
 > - Vor jeder Änderung an der Verkabelung **USB abziehen**.
 
@@ -307,7 +312,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Teil | Anzahl | Zweck |
 |---|:---:|---|
 | ESP8266MOD (NodeMCU) | 1 | Hauptknoten |
-| ESP32-CAM (AI-Thinker, Micro-USB) | 1 | Kameraknoten |
+| ESP32-CAM (AI-Thinker) mit USB-Adapter (ESP32-CAM-MB) | 1 | Kameraknoten |
 | PCF8574-Portexpander | 2 | Tastenfeld und Innentaster |
 | HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
 | 4×4-Matrix-Tastenfeld | 1 | PIN-Eingabe |
@@ -315,7 +320,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Taster 4-polig | 2 | Innentaster, Klingelknopf |
 | Widerstand 1 kΩ / 2 kΩ | je 4 | Spannungsteiler Echo |
 | Breadboard | 1–2 | Aufbau |
-| Jumperkabel M-M und M-W | 52 | Verkabelung |
+| Jumperkabel M-M und M-W | 53 | Verkabelung |
 | USB-Kabel (mit Datenleitungen) | 2 | Strom und Programmierung |
 
 ---

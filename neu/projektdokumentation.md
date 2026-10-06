@@ -66,14 +66,14 @@ als Reserve liegen.
 | Teil | Anzahl | Zweck |
 |---|---|---|
 | ESP8266MOD (NodeMCU) | 1 | Hauptknoten (zweiter bleibt Reserve) |
-| ESP32-CAM (AI-Thinker, mit Micro-USB) | 1 | Kameraknoten |
+| ESP32-CAM (AI-Thinker) mit USB-Adapter (ESP32-CAM-MB) | 1 | Kameraknoten |
 | PCF8574-Portexpander | 2 | Tastenfeld und Innentaster (dritter Reserve) |
 | HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
 | 4×4-Matrix-Tastenfeld (8 Pins) | 1 | PIN-Eingabe |
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
 | Taster 4-polig | 2 | Innentaster und Klingelknopf |
 | Breadboard | 1–2 | Aufbau |
-| Jumperkabel M-M und M-W | 52 | Verkabelung (Aufstellung in `steckanleitung.md`) |
+| Jumperkabel M-M und M-W | 53 | Verkabelung (Aufstellung in `steckanleitung.md`) |
 | USB-Kabel (mit Datenleitungen) | 2 | Strom und Programmierung |
 
 Beim zweiten Taster: falls du nur einen hast, tut fürs Erste jeder
@@ -120,9 +120,11 @@ macht aus 5 V rund 3,33 V.
 
 ### Beim Aufbau und Testen: USB
 
-Jedes Board bekommt sein eigenes USB-Kabel. Der ESP32-CAM hat eine
-Micro-USB-Buchse mit eigenem Seriell-Wandler – ein FTDI-Adapter ist nicht
-nötig.
+Jedes Board bekommt sein eigenes USB-Kabel. Der ESP32-CAM selbst hat keine
+USB-Buchse: Zum Programmieren steckt er auf seinem USB-Adapter (ESP32-CAM-MB)
+mit eigenem Seriell-Wandler – ein FTDI-Adapter ist nicht nötig. Im Betrieb
+ist er einzeln verkabelt und kann nicht auf dem Adapter sitzen. Den Strom
+liefert der Adapter trotzdem, über zwei Kabel – siehe Schritt 12.
 
 Vom NodeMCU aus versorgst du den Rest des Hauptknotens:
 
@@ -147,7 +149,7 @@ Board stattdessen einen Pin `VU` hat (LoLin/NodeMCU v3), nimm den.
 NodeMCU, und das ist knapp: Beim WLAN-Senden zieht der ESP32-CAM kurz bis
 500 mA. Startet er immer wieder neu oder ist das Dashboard nur zeitweise da,
 braucht er ein eigenes Netzteil. Solange er an der Schiene hängt, nicht
-zusätzlich sein eigenes USB-Kabel anstecken – ein Board, eine 5-V-Quelle.
+zusätzlich den Adapter anschließen – ein Board, eine 5-V-Quelle.
 
 **Alle GND miteinander verbinden** – auch die der beiden Boards
 untereinander. Ohne gemeinsame Masse misst der HC-SR04 Unsinn und die
@@ -482,11 +484,49 @@ Ab hier funktioniert die Alarmanlage vollständig. Alles Weitere ist Zugabe.
 
 ### Schritt 12 – Kameraknoten anschließen
 
-Klingelknopf an den ESP32-CAM:
+Zum Programmieren sitzt die Kamera auf ihrem USB-Adapter. Für den Betrieb
+nimmst du sie ab und verkabelst die Pins einzeln. Die Beschriftung steht auf
+der Rückseite der Kamera; eine Reihe beginnt mit `5V`, die andere mit `3V3`:
 
-| Signal | ESP32-CAM |
-|---|---|
-| Klingelknopf (gegen GND) | GPIO15 |
+```
+Reihe mit 5V                         Reihe mit 3V3
+────────────────────────────────     ────────────────────────────────
+5V    ← 5V-Buchse des Adapters       3V3   frei  (nie 5 V hier!)
+GND   → blaue GND-Schiene            IO16  frei  (intern belegt)
+IO12  FREI LASSEN!                   IO0   frei
+IO13  ← NodeMCU D4                   GND   NICHT benutzen, siehe unten
+IO15  ← Klingeltaster                VCC   frei  (ist ein Ausgang)
+IO14  → NodeMCU D3                   U0R   nur für Monitor: Adapter U0R
+IO2   frei                           U0T   nur für Monitor: Adapter U0T
+IO4   frei  (Blitz-LED)              GND   frei
+```
+
+> **Nur den GND neben 5V benutzen.** Der mit GND beschriftete Pin zwischen
+> IO0 und VCC ist bei manchen Boards kein Masse-Pin. Liegt dort euer
+> GND-Kabel, startet die Kamera nicht – auf dem Adapter fällt das nicht auf,
+> mit einzelnen Kabeln schon. Gegenprobe mit dem Multimeter, Kamera
+> stromlos: Zwischen den beiden GND-Pins muss Durchgang sein.
+>
+> **IO12 frei lassen.** Er liegt direkt neben IO13. Liegt dort beim Start
+> HIGH an, etwa weil das Kabel von D4 einen Pin verrutscht ist, startet die
+> Kamera nicht; im Monitor steht `flash read err, 1000`.
+
+**Strom über den Adapter:** Adapter-Buchse `5V` an den Pin `5V` der Kamera,
+Adapter-Buchse `GND` an die blaue Schiene, Adapter per USB an ein Netzteil
+(≥ 1 A) oder den Rechner. Die Buchsen am Adapter sind gegenüber der
+beschrifteten Rückseite **spiegelverkehrt**. Deshalb: Kamera aufstecken, auf
+dem Adapter die Ecke mit dem 5V-Pin markieren, Kamera abziehen, und zwischen
+den beiden Buchsen dort mit dem Multimeter gegenprüfen – es müssen ca. 5 V
+anliegen.
+
+**Klingelknopf:** ein Bein an IO15, das diagonal gegenüberliegende an die
+blaue Schiene.
+
+**Seriellen Monitor sehen**, obwohl die Kamera nicht auf dem Adapter sitzt:
+zusätzlich Adapter-Buchse `U0R` an Pin `U0R` und `U0T` an `U0T` – nicht
+kreuzen, das tut der Adapter schon. Dann COM-Port des Adapters wählen,
+115200 Baud, RST an der Kamera drücken. Zum Hochladen die Kamera wieder ganz
+auf den Adapter stecken.
 
 GPIO4 ist die grelle Blitz-LED – die lässt du besser unbelegt.
 
@@ -498,7 +538,7 @@ Drei Drähte, gekreuzt (TX geht auf RX):
 |---|---|---|
 | D4 (GPIO2, TX) | → | GPIO13 (RX) |
 | D3 (GPIO0, RX) | ← | GPIO14 (TX) |
-| GND | — | GND |
+| GND | — | GND (der neben 5V!) |
 
 Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
@@ -643,6 +683,7 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Buzzer stumm oder klickt nur | Passiver Buzzer – in `tonAn()`/`tonAus()` `tone()`/`noTone()` statt `digitalWrite()` verwenden |
 | Leiser Dauerton bei FREI ist laut oder knarzt | `BUZZER_LEISE_PWM` ändern – manche aktiven Buzzer lassen sich per PWM kaum leiser machen |
 | Anlage springt nach der Freigabe sofort wieder auf SCHARF | alter Sketch-Stand – aktuellen `alarmanlage_hauptknoten.ino` flashen |
+| Kamera läuft auf dem Adapter, einzeln verkabelt aber nicht (Monitor leer, IP nicht erreichbar) | falscher GND-Pin – nur den GND neben 5V benutzen; Kabel auf IO12 statt IO13; Adapter-Buchsen spiegelverkehrt gesteckt – siehe Schritt 12 |
 | Kamerabild schwarz, `Camera probe failed` | Flachbandkabel sitzt nicht richtig – Stecker öffnen, neu einschieben |
 | `Brownout detector was triggered` | Spannung bricht ein – anderes Kabel, anderer Port, Elko am Board |
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |

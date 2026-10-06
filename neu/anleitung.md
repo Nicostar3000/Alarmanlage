@@ -61,7 +61,7 @@ Drei Drähte, gekreuzt (TX geht auf RX):
 |---|---|---|
 | D4 (GPIO2, TX) | → | GPIO13 (RX) |
 | D3 (GPIO0, RX) | ← | GPIO14 (TX) |
-| GND | — | GND |
+| GND | — | GND (der neben 5V!) |
 
 Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
@@ -120,12 +120,22 @@ Expander gemessen kommt nur Müll heraus.
 
 | Signal | ESP32-CAM |
 |---|---|
+| 5 V von der `5V`-Buchse des USB-Adapters | 5V |
+| Masse (zur GND-Schiene) | GND **neben 5V** |
 | Klingelknopf (gegen GND) | GPIO15 |
 | Link TX (zum ESP8266) | GPIO14 |
 | Link RX (vom ESP8266) | GPIO13 |
 
 Mehr braucht der Kameraknoten nicht. Die Kamera selbst ist fest verdrahtet,
 und GPIO4 ist die grelle Blitz-LED – die lässt du besser in Ruhe.
+
+> **Nur den GND neben 5V benutzen.** Der mit GND beschriftete Pin zwischen
+> IO0 und VCC ist bei manchen Boards kein Masse-Pin – steckt dort das
+> GND-Kabel, startet die Kamera nicht. **IO12 frei lassen**: Er liegt direkt
+> neben IO13, und liegt dort beim Start HIGH an, startet die Kamera ebenfalls
+> nicht. Die Buchsen am USB-Adapter sind spiegelverkehrt zur beschrifteten
+> Rückseite der Kamera – vor dem Verkabeln mit dem Multimeter die 5 V
+> nachmessen.
 
 ## Verkabelung Expander #1 (0x20, Tastenfeld)
 
