@@ -13,7 +13,10 @@
   faellt er aus, ueberwacht und alarmiert die Anlage unveraendert weiter.
 
   Zustaende:
-    SCHARF - Sensoren ueberwachen, Ausloesen = Alarm
+    SCHARF - Sensoren ueberwachen, Ausloesen = Alarm. Liefert ein Sensor
+             3 s (STOERUNG_MS) lang kein Echo - abgedeckt, abgesteckt -,
+             gibt es ebenfalls Alarm, einmal pro Stoerung. Sensoren, die
+             schon beim Start kein Echo hatten, werden nicht ueberwacht.
     FREI   - Durchgang freigegeben. Loest mindestens 5 s (FREIGABE_MS) lang
              NIE aus, egal was die Sensoren sehen. Danach wird scharf
              geschaltet, sobald der Durchgang 2 s (FREI_RUHE_MS) am Stueck
@@ -67,6 +70,7 @@ const unsigned long FREI_RUHE_MS       = 2000;   // danach scharf, sobald der Du
 const unsigned long FREIGABE_MAX_MS    = 20000;  // spaetestens danach wird scharf geschaltet, auch wenn noch belegt
 const int           BUZZER_LEISE_PWM   = 80;     // Lautstaerke des Dauertons bei FREI, 0-1023 (kleiner = leiser)
 const unsigned long ALARM_MS          = 15000;  // Alarm laeuft nach 15 s aus
+const unsigned long STOERUNG_MS        = 3000;   // so lange kein Echo = Sensor abgedeckt oder abgesteckt -> Alarm
 const unsigned long EINGABE_TIMEOUT_MS = 5000;   // angefangene PIN verfaellt
 const uint8_t       MAX_FEHLVERSUCHE   = 5;
 const unsigned long SPERRE_MS          = 60000;  // Sperre nach zu vielen Fehlversuchen
@@ -124,6 +128,13 @@ Zustand zustand = SCHARF;
 int     grundlinie[4];
 uint8_t treffer[4] = { 0, 0, 0, 0 };            // Messungen in Folge, die naeher als die Grundlinie waren
 bool    belegt[4]  = { false, false, false, false };
+
+// Ueberwachung der Sensoren selbst. Ein Sensor ohne Echo galt frueher einfach
+// als "frei" - abgedeckt oder abgesteckt fiel er nicht auf.
+bool          vorhanden[4]        = { false, false, false, false };  // hatte beim Start ein Echo
+unsigned long letztesEcho[4]      = { 0, 0, 0, 0 };
+bool          stoerung[4]         = { false, false, false, false };  // seit STOERUNG_MS kein Echo
+bool          stoerungGemeldet[4] = { false, false, false, false };  // Alarm dafuer schon ausgeloest
 
 unsigned long letzteMessung     = 0;
 unsigned long zustandSeit       = 0;
@@ -356,11 +367,13 @@ void grundlinieMessen() {
     delay(MESS_INTERVALL_MS);
   }
   for (uint8_t i = 0; i < 4; i++) {
-    grundlinie[i] = gueltig[i] ? (int)(summe[i] / gueltig[i]) : 200;
-    if (gueltig[i]) {
+    vorhanden[i]   = (gueltig[i] > 0);
+    grundlinie[i]  = vorhanden[i] ? (int)(summe[i] / gueltig[i]) : 0;
+    letztesEcho[i] = millis();
+    if (vorhanden[i]) {
       Serial.printf("Sensor %d: Grundlinie %d cm\n", i + 1, grundlinie[i]);
     } else {
-      Serial.printf("Sensor %d: KEIN ECHO - Verkabelung pruefen (5 V, GND, Trig D8, Echo ueber Teiler)\n", i + 1);
+      Serial.printf("Sensor %d: KEIN ECHO - wird NICHT ueberwacht. Verkabelung pruefen (5 V, GND, Trig D8, Echo ueber Teiler), dann Reset\n", i + 1);
     }
   }
 }
@@ -368,6 +381,20 @@ void grundlinieMessen() {
 bool durchgangBelegt() {
   for (uint8_t i = 0; i < 4; i++) if (belegt[i]) return true;
   return false;
+}
+
+// true, wenn ein Sensor gestoert ist, fuer den noch kein Alarm ausgeloest
+// wurde. Diese Stoerungen gelten danach als gemeldet: pro Stoerung genau ein
+// Alarm, ein kaputter Sensor laesst die Anlage also nicht endlos heulen.
+bool neueStoerung() {
+  bool neu = false;
+  for (uint8_t i = 0; i < 4; i++) {
+    if (stoerung[i] && !stoerungGemeldet[i]) {
+      stoerungGemeldet[i] = true;
+      neu = true;
+    }
+  }
+  return neu;
 }
 
 // ---------- Verbindung zum ESP32-CAM ----------
@@ -567,7 +594,23 @@ void loop() {
     int d[4];
     alleMessen(d);
     for (uint8_t i = 0; i < 4; i++) {
-      bool naeher = (d[i] > 2 && d[i] < grundlinie[i] - SCHWELLE_CM);
+      if (!vorhanden[i]) continue;   // hatte schon beim Start kein Echo
+
+      bool echo = (d[i] > 2 && d[i] < 400);
+      if (echo) {
+        letztesEcho[i] = jetzt;
+        if (stoerung[i]) {
+          stoerung[i]         = false;
+          stoerungGemeldet[i] = false;
+          Serial.printf("Sensor %d: Echo wieder da\n", i + 1);
+        }
+      } else if (!stoerung[i] && jetzt - letztesEcho[i] >= STOERUNG_MS) {
+        stoerung[i] = true;
+        Serial.printf("Sensor %d: seit %lu s kein Echo - abgedeckt oder abgesteckt?\n",
+                      i + 1, STOERUNG_MS / 1000);
+      }
+
+      bool naeher = (echo && d[i] < grundlinie[i] - SCHWELLE_CM);
       if (!naeher)               treffer[i] = 0;
       else if (treffer[i] < 255) treffer[i]++;
       belegt[i] = (treffer[i] >= TREFFER_NOETIG);
@@ -608,7 +651,12 @@ void loop() {
 
     case SCHARF:
       if (!melodieLaeuft) tonAus();
-      if (belegtJetzt) setzeZustand(ALARM);
+      if (belegtJetzt) {
+        setzeZustand(ALARM);
+      } else if (neueStoerung()) {
+        Serial.println(F("Alarm wegen Sensorstoerung"));
+        setzeZustand(ALARM);
+      }
       break;
 
     case FREI: {
