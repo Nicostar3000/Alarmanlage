@@ -555,7 +555,11 @@ Der ESP32-CAM stellt vier Adressen bereit:
 | `/` | die Bedienseite |
 | `/capture` | ein einzelnes JPEG |
 | `/status` | Zustand und Klingel als JSON |
-| `/freigeben?pw=…` | Freigabe auslösen |
+| `/freigeben` | Freigabe auslösen (POST, Feld `pw`) |
+
+Das Passwort wird per POST geschickt und landet so nicht in der Adresszeile
+oder im Browserverlauf. Nach 5 falschen Passwörtern ist das Freischalten
+60 s gesperrt – wie am Tastenfeld.
 
 Das Bild wird nicht als echter Videostream übertragen, sondern die Seite
 holt sich alle 700 ms ein frisches Einzelbild. Das ist deutlich einfacher im
@@ -594,7 +598,8 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Einstellung | Bedeutung |
 |---|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | Zugangsdaten |
-| `DASHBOARD_PW` | Passwort fürs Freischalten |
+| `DASHBOARD_PW` | Passwort fürs Freischalten – lang wählen, nicht `geheim` lassen |
+| `PW_MAX_FEHLVERSUCHE` / `PW_SPERRE_MS` | falsche Passwörter bis zur Sperre und deren Dauer, Standard 5 und 60 s |
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
 | `FESTE_IP_NUTZEN` / `FESTE_IP` | feste Adresse fürs Dashboard; muss im Netz des WLANs liegen, sonst bleibt es bei der automatisch vergebenen |
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
@@ -640,6 +645,8 @@ benannt:
 - Die PIN steht im Klartext im Flash. Wer den ESP in die Hand bekommt und
   auslesen kann, hat sie. Ein Hash wäre besser.
 - Das Dashboard-Passwort steht ebenfalls im Klartext im Code.
+- Das Kamerabild sieht jeder im WLAN, ohne Passwort. Nur das Freischalten
+  ist geschützt.
 - Der Buzzer ist ein Signalgeber, keine Sirene. Zur Abschreckung braucht es
   100 dB+ über Relais oder MOSFET.
 - Bei Stromausfall ist die Anlage aus.
