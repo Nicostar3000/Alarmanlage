@@ -245,7 +245,8 @@ Expander:
 > Sketch aufs Board – mit dem Buzzer dran bricht der Upload mit
 > `Timed out waiting for packet header` ab. Danach wieder anstecken.
 
-`P0` von Expander #2 bleibt frei.
+`P0` von Expander #2 bleibt frei – der Sketch prüft daran, ob die Abfrage
+des Expanders geklappt hat. Dort nichts anschließen.
 
 Innentaster (4-polig). Die vier Beine sind paarweise fest verbunden – nimm
 zwei, die sich **diagonal** gegenüberliegen, dann liegst du garantiert

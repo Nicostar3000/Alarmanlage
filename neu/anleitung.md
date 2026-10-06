@@ -157,7 +157,9 @@ Innentaster: ein Bein an P1, das andere an GND. Der 4-polige Taster hat
 intern zwei fest verbundene Paare – nimm zwei **diagonal**
 gegenüberliegende Beine, dann liegst du garantiert richtig.
 
-P0 bleibt frei. Dazu `VCC` an 3V3, `GND` an GND, `SDA` an D1, `SCL` an D2.
+P0 bleibt frei – der Sketch prüft daran, ob die Abfrage des Expanders
+geklappt hat. Dort nichts anschließen. Dazu `VCC` an 3V3, `GND` an GND,
+`SDA` an D1, `SCL` an D2.
 
 ## Buzzer (direkt am NodeMCU)
 
