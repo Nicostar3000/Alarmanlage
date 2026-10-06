@@ -37,9 +37,11 @@
 // ---------- Anpassen ----------
 const char* WLAN_SSID     = "DEIN_WLAN";
 const char* WLAN_PASSWORT = "DEIN_WLAN_PASSWORT";
-const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten
+const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten - lang waehlen, nicht "geheim" lassen
 const char* MDNS_NAME     = "alarmanlage";  // Dashboard auch unter http://alarmanlage.local
 const unsigned long KLINGEL_ANZEIGE_MS = 60000;  // Klingeln 60 s im Dashboard zeigen
+const uint8_t       PW_MAX_FEHLVERSUCHE = 5;     // falsche Passwoerter bis zur Sperre
+const unsigned long PW_SPERRE_MS       = 60000;  // Sperre fuers Freischalten nach zu vielen Fehlversuchen
 
 // Feste Adresse fuers Dashboard. Muss im Netz deines WLANs liegen und darf
 // von keinem anderen Geraet benutzt werden. Router, Netzmaske und DNS holt
@@ -81,6 +83,10 @@ uint8_t anlagenZustand = 0;          // 0 SCHARF, 1 FREI, 2 ALARM
 unsigned long klingelZeit = 0;
 bool klingelAktiv = false;
 String linkPuffer = "";
+
+uint8_t       pwFehlversuche = 0;
+bool          pwGesperrt     = false;
+unsigned long pwGesperrtSeit = 0;
 
 // ---------- Kamera ----------
 bool kameraStarten() {
@@ -267,9 +273,12 @@ function status(){
 setInterval(status,1500);status();
 function frei(){
   const pw=document.getElementById('pw').value;
-  fetch('/freigeben?pw='+encodeURIComponent(pw)).then(r=>r.text()).then(t=>{
-    document.getElementById('meldung').textContent=t;status();
-  });
+  const m=document.getElementById('meldung');
+  fetch('/freigeben',{method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'pw='+encodeURIComponent(pw)})
+  .then(r=>r.text()).then(t=>{m.textContent=t;status();})
+  .catch(()=>{m.textContent='Dashboard nicht erreichbar';});
 }
 </script></body></html>
 )HTML";
@@ -296,11 +305,29 @@ void handleStatus() {
   server.send(200, "application/json", json);
 }
 
+// Wie am Tastenfeld: Nach PW_MAX_FEHLVERSUCHE falschen Passwoertern ist das
+// Freischalten PW_SPERRE_MS lang gesperrt. Ohne Sperre liesse sich das
+// Passwort aus dem WLAN heraus beliebig schnell durchprobieren.
+// Das Passwort kommt per POST, damit es nicht in der Adresszeile und im
+// Browserverlauf landet.
 void handleFreigeben() {
+  if (pwGesperrt && millis() - pwGesperrtSeit < PW_SPERRE_MS) {
+    server.send(429, "text/plain", "Zu viele Fehlversuche - bitte spaeter erneut");
+    return;
+  }
+  pwGesperrt = false;
+
   if (server.arg("pw") != DASHBOARD_PW) {
+    if (++pwFehlversuche >= PW_MAX_FEHLVERSUCHE) {
+      pwGesperrt     = true;
+      pwGesperrtSeit = millis();
+      pwFehlversuche = 0;
+      Serial.println("Dashboard: zu viele falsche Passwoerter - Freischalten gesperrt");
+    }
     server.send(403, "text/plain", "Passwort falsch");
     return;
   }
+  pwFehlversuche = 0;
   freigabeSenden();
   klingelAktiv = false;
   server.send(200, "text/plain", "Freigabe gesendet");
@@ -331,7 +358,7 @@ void setup() {
   server.on("/", handleRoot);
   server.on("/capture", handleCapture);
   server.on("/status", handleStatus);
-  server.on("/freigeben", handleFreigeben);
+  server.on("/freigeben", HTTP_POST, handleFreigeben);
   server.begin();
   Serial.println("Webserver laeuft");
 
