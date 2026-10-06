@@ -269,8 +269,8 @@ nicht richtig. Stecker vorsichtig öffnen, Kabel neu einschieben, schließen.
 USB-Kabel, anderer Port, oder ein Elko mit 470–1000 µF zwischen `5V` und
 `GND` direkt am Board.
 
-**Dashboard zeigt Zustand nicht oder Freischalten wirkt nicht:** Die zwei
-Link-Drähte sind nicht gekreuzt, die GND der Boards sind nicht verbunden,
+**Dashboard zeigt „Keine Verbindung zur Anlage“ oder Freischalten wirkt
+nicht:** Der Hauptknoten ist aus, die zwei Link-Drähte sind nicht gekreuzt, die GND der Boards sind nicht verbunden,
 oder auf dem ESP32-CAM läuft noch das `CameraWebServer`-Beispiel statt
 `kameraknoten.ino`.
 

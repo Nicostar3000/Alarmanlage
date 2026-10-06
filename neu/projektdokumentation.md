@@ -531,6 +531,8 @@ manchen Android-Handys nicht – dann die IP nehmen.
 1. Dashboard zeigt das Kamerabild, aktualisiert sich etwa jede Sekunde.
 2. Zustandsanzeige stimmt mit dem überein, was der Hauptknoten im Monitor
    meldet. Löst du am Türrahmen den Alarm aus, springt sie auf ALARM.
+   Ziehst du den Draht an GPIO13 ab, steht nach ein paar Sekunden „Keine
+   Verbindung zur Anlage“.
 3. Klingelknopf drücken → drei Töne am Buzzer, Meldung im Dashboard.
 4. Im Dashboard Passwort eingeben, freischalten → Anlage geht auf FREI,
    Bestätigungston.
@@ -567,7 +569,9 @@ Code und blockiert die Verbindung nicht – ein MJPEG-Stream belegt sonst
 dauerhaft einen Socket, und die Zustandsabfrage kommt nicht mehr durch. Für
 eine Türklingel reicht das allemal.
 
-Die Zustandsanzeige wird alle 1,5 s aktualisiert.
+Die Zustandsanzeige wird alle 1,5 s aktualisiert. Der Hauptknoten meldet
+seinen Zustand alle 2 s; bleibt das 6 s lang aus, zeigt das Dashboard
+„Keine Verbindung zur Anlage“ statt eines veralteten Zustands.
 
 Erreichbar ist das Dashboard unter der IP, die der Kameraknoten beim Start
 ausgibt, oder unter `http://alarmanlage.local` (mDNS).
@@ -625,7 +629,7 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Kamerabild schwarz, `Camera probe failed` | Flachbandkabel sitzt nicht richtig – Stecker öffnen, neu einschieben |
 | `Brownout detector was triggered` | Spannung bricht ein – anderes Kabel, anderer Port, Elko am Board |
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |
-| Dashboard zeigt Zustand nicht | Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
+| Dashboard zeigt „Keine Verbindung zur Anlage“ | Hauptknoten aus, Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
 | Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 auf LOW – siehe Schritt 15, Test 6 |
 | Board nicht erkannt | siehe 5.4 |
