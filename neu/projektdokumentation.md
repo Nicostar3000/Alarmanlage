@@ -418,9 +418,11 @@ Alle vier teilen sich **einen** Trigger-Pin.
 VCC aller Sensoren an `VIN` (5 V), GND an GND.
 
 Weil der Trigger gemeinsam ist, senden bei jeder Messung alle vier Sensoren.
-Ausgewertet wird reihum immer nur ein Echo, alle 50 ms ein Sensor. Alarm gibt
-es erst, wenn ein Sensor zweimal hintereinander einen kürzeren Abstand misst
-(`TREFFER_NOETIG`) – einzelne Ausreißer lösen nichts aus.
+Der Sketch misst deshalb auch alle vier Echos gleichzeitig aus, alle 60 ms.
+Alarm gibt es erst, wenn ein Sensor zweimal hintereinander einen kürzeren
+Abstand misst (`TREFFER_NOETIG`) – einzelne Ausreißer lösen nichts aus. Wer
+durchgeht, muss dafür nur gut 0,1 s in der Messlinie sein; das reicht auch
+bei zügigem Gehen.
 
 Die Echo-Leitungen müssen **direkt an den ESP**. Die Pulse sind 60 bis
 1500 Mikrosekunden lang, ein I2C-Zugriff dauert schon über 100 µs – über den

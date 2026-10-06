@@ -72,7 +72,8 @@ const uint8_t       MAX_FEHLVERSUCHE   = 5;
 const unsigned long SPERRE_MS          = 60000;  // Sperre nach zu vielen Fehlversuchen
 // ------------------------------
 
-const unsigned long MESS_INTERVALL_MS    = 50;    // alle 50 ms wird ein Sensor ausgewertet, reihum
+const unsigned long MESS_INTERVALL_MS    = 60;    // alle 60 ms werden alle vier Sensoren gemessen (HC-SR04 brauchen mind. 60 ms Pause)
+const unsigned long ECHO_TIMEOUT_US      = 25000; // laenger wartet keine Messung auf ihr Echo (ca. 4 m)
 const unsigned long ZUSTAND_INTERVALL_MS = 2000;  // Lebenszeichen an die Kamera
 
 // I2C-Adressen der Portexpander
@@ -124,7 +125,6 @@ int     grundlinie[4];
 uint8_t treffer[4] = { 0, 0, 0, 0 };            // Messungen in Folge, die naeher als die Grundlinie waren
 bool    belegt[4]  = { false, false, false, false };
 
-uint8_t       aktuellerSensor   = 0;
 unsigned long letzteMessung     = 0;
 unsigned long zustandSeit       = 0;
 unsigned long letzteBelegung    = 0;   // wann der Durchgang zuletzt belegt war (fuer das Ende von FREI)
@@ -292,30 +292,71 @@ void tonFehler()      { static const TonSchritt m[] = { {300, 120}, {300, 0} }; 
 void tonKlingel()     { static const TonSchritt m[] = { {200, 150}, {200, 150}, {200, 0} };  melodieStarten(m, 3); }
 
 // ---------- Ultraschall ----------
-int messen(uint8_t i) {
+// Der Trigger ist gemeinsam, ein Puls startet also alle vier Sensoren auf
+// einmal. Deshalb werden auch alle vier Echos gleichzeitig ausgemessen -
+// mit pulseIn() ginge nur eins pro Messung, und jeder Sensor kaeme nur bei
+// jeder vierten Messung dran. Wer zuegig durchging, war dann schon wieder
+// weg, bevor derselbe Sensor zweimal in Folge (TREFFER_NOETIG) anschlug.
+// Ergebnis in cm, -1 heisst kein Echo.
+void alleMessen(int abstand[4]) {
+  // Pro Sensor: 0 = alter Puls laeuft noch, warten auf LOW
+  //             1 = warten auf Pulsbeginn
+  //             2 = Puls laeuft
+  //             3 = fertig
+  uint8_t       phase[4];
+  unsigned long beginn[4] = { 0, 0, 0, 0 };
+  uint8_t       offen = 4;
+
+  for (uint8_t i = 0; i < 4; i++) {
+    abstand[i] = -1;
+    phase[i]   = digitalRead(PIN_ECHO[i]) ? 0 : 1;
+  }
+
   digitalWrite(PIN_TRIG, LOW);
   delayMicroseconds(3);
   digitalWrite(PIN_TRIG, HIGH);
   delayMicroseconds(10);
   digitalWrite(PIN_TRIG, LOW);
 
-  unsigned long dauer = pulseIn(PIN_ECHO[i], HIGH, 25000UL);
-  if (dauer == 0) return -1;          // kein Echo
-  return (int)(dauer / 58);           // Mikrosekunden -> cm
+  unsigned long start = micros();
+  while (offen > 0 && micros() - start < ECHO_TIMEOUT_US) {
+    unsigned long t = micros();
+    for (uint8_t i = 0; i < 4; i++) {
+      bool hoch = digitalRead(PIN_ECHO[i]);
+      switch (phase[i]) {
+        case 0:
+          if (!hoch) phase[i] = 1;
+          break;
+        case 1:
+          if (hoch) { beginn[i] = t; phase[i] = 2; }
+          break;
+        case 2:
+          if (!hoch) {
+            abstand[i] = (int)((t - beginn[i]) / 58);   // Mikrosekunden -> cm
+            phase[i] = 3;
+            offen--;
+          }
+          break;
+      }
+    }
+  }
 }
 
 void grundlinieMessen() {
   Serial.println(F("Grundlinie wird gemessen - Durchgang bitte frei halten."));
-  for (uint8_t i = 0; i < 4; i++) {
-    long summe = 0;
-    int  gueltig = 0;
-    for (uint8_t n = 0; n < 10; n++) {
-      int d = messen(i);
-      if (d > 2 && d < 400) { summe += d; gueltig++; }
-      delay(60);
+  long summe[4]   = { 0, 0, 0, 0 };
+  int  gueltig[4] = { 0, 0, 0, 0 };
+  for (uint8_t n = 0; n < 10; n++) {
+    int d[4];
+    alleMessen(d);
+    for (uint8_t i = 0; i < 4; i++) {
+      if (d[i] > 2 && d[i] < 400) { summe[i] += d[i]; gueltig[i]++; }
     }
-    grundlinie[i] = gueltig ? (int)(summe / gueltig) : 200;
-    if (gueltig) {
+    delay(MESS_INTERVALL_MS);
+  }
+  for (uint8_t i = 0; i < 4; i++) {
+    grundlinie[i] = gueltig[i] ? (int)(summe[i] / gueltig[i]) : 200;
+    if (gueltig[i]) {
       Serial.printf("Sensor %d: Grundlinie %d cm\n", i + 1, grundlinie[i]);
     } else {
       Serial.printf("Sensor %d: KEIN ECHO - Verkabelung pruefen (5 V, GND, Trig D8, Echo ueber Teiler)\n", i + 1);
@@ -513,18 +554,18 @@ void setup() {
 void loop() {
   unsigned long jetzt = millis();
 
-  // Sensoren reihum auswerten. Der Trigger ist gemeinsam, es senden also bei
-  // jeder Messung alle vier - ausgewertet wird aber nur das Echo eines Sensors.
-  // Ein einzelner Ausreisser loest nichts aus, erst TREFFER_NOETIG in Folge.
+  // Alle vier Sensoren auf einmal messen. Ein einzelner Ausreisser loest
+  // nichts aus, erst TREFFER_NOETIG Messungen in Folge.
   if (jetzt - letzteMessung >= MESS_INTERVALL_MS) {
     letzteMessung = jetzt;
-    uint8_t i = aktuellerSensor;
-    int d = messen(i);
-    bool naeher = (d > 2 && d < grundlinie[i] - SCHWELLE_CM);
-    if (!naeher)               treffer[i] = 0;
-    else if (treffer[i] < 255) treffer[i]++;
-    belegt[i] = (treffer[i] >= TREFFER_NOETIG);
-    aktuellerSensor = (aktuellerSensor + 1) % 4;
+    int d[4];
+    alleMessen(d);
+    for (uint8_t i = 0; i < 4; i++) {
+      bool naeher = (d[i] > 2 && d[i] < grundlinie[i] - SCHWELLE_CM);
+      if (!naeher)               treffer[i] = 0;
+      else if (treffer[i] < 255) treffer[i]++;
+      belegt[i] = (treffer[i] >= TREFFER_NOETIG);
+    }
   }
 
   keypadBedienen();
