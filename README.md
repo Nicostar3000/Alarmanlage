@@ -196,11 +196,11 @@ PCF8574-Expandern hängt es stattdessen am I²C-Bus und braucht nur 2 Leitungen.
 stateDiagram-v2
     [*] --> SCHARF: Start + Grundlinie messen
 
-    SCHARF --> ALARM: Sensor löst aus
+    SCHARF --> ALARM: Sensor löst aus<br/>oder 3 s kein Echo
     ALARM --> SCHARF: nach 15 s
 
     SCHARF --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
-    ALARM --> FREI: richtige PIN
+    ALARM --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
 
     FREI --> FREI: erneute Freigabe<br/>(Zeit beginnt von vorn)
     FREI --> SCHARF: ≥ 5 s und Durchgang 2 s frei<br/>oder spätestens nach 20 s
@@ -221,13 +221,16 @@ stateDiagram-v2
 | Nach 5 s | schärft, sobald der Durchgang 2 s am Stück frei ist |
 | Nach 20 s | schärft **auf jeden Fall** |
 | 5× falsche PIN | Tastenfeld 60 s gesperrt |
+| 5× falsches Dashboard-Passwort | Freischalten im Dashboard 60 s gesperrt |
+| Sensor 3 s ohne Echo (abgedeckt, Kabel ab) | 🔊 Alarm, einmal pro Störung |
 | Klingelknopf | drei Töne, Meldung im Dashboard |
 
 ### So misst die Anlage
 
-- Alle vier Sensoren teilen sich **einen** Trigger-Pin und messen reihum, alle 50 ms ein Echo.
-- Beim Start wird eine **Grundlinie** (leere Türöffnung) gemessen – Durchgang dabei freihalten.
-- Alarm gibt es erst, wenn ein Sensor **zweimal hintereinander** einen um mehr als 15 cm kürzeren Abstand misst. Einzelne Ausreißer lösen nichts aus.
+- Alle vier Sensoren teilen sich **einen** Trigger-Pin. Alle 60 ms werden sie gemeinsam ausgelöst, und alle vier Echos werden **gleichzeitig** ausgemessen.
+- Beim Start wird eine **Grundlinie** (leere Türöffnung) gemessen – Durchgang dabei freihalten. Ein Sensor, der dabei kein Echo liefert, wird nicht überwacht; das steht im Monitor.
+- Alarm gibt es erst, wenn ein Sensor **zweimal hintereinander** einen um mehr als 15 cm kürzeren Abstand misst. Einzelne Ausreißer lösen nichts aus. Dafür reicht gut 0,1 s in der Messlinie – auch zügiges Durchgehen wird erkannt.
+- Liefert ein Sensor im Zustand SCHARF **3 s lang kein Echo**, gibt es ebenfalls Alarm. So fällt auf, wenn jemand einen Sensor zuhält oder absteckt.
 
 ---
 
@@ -260,7 +263,7 @@ stateDiagram-v2
 | Expander | Adresse | Aufgabe |
 |:---:|:---:|---|
 | #1 | `0x20` | 4×4-Tastenfeld (P0–P3 Zeilen, P4–P7 Spalten) |
-| #2 | `0x21` | Innentaster an P1 |
+| #2 | `0x21` | Innentaster an P1 (P0 frei lassen – Prüfbit) |
 
 > Je nach Modul-Bauform sind es `0x27` / `0x26`. Maßgeblich ist die Ausgabe
 > beim Start unter „Gefundene I2C-Geräte".
@@ -291,6 +294,7 @@ HC-SR04 ECHO ──[ 1 kΩ ]──┬── NodeMCU (D5 / D6 / D7 / D0)
 > - **Alle GND miteinander verbinden**, auch die der beiden Boards.
 > - **PCF8574 an 3,3 V, nicht an 5 V!** Sonst liegen 5 V auf dem I²C-Bus und der ESP stirbt.
 > - Vor jedem Upload auf den ESP8266 das Buzzer-Kabel von `RX` abziehen.
+> - `D3` und `D4` sind Boot-Pins und müssen beim Start HIGH sein. Ein stromloser ESP32-CAM kann sie nach unten ziehen – beide Boards aus derselben Quelle versorgen.
 > - Vor jeder Änderung an der Verkabelung **USB abziehen**.
 
 Die komplette Kabel-für-Kabel-Anleitung steht in
@@ -310,7 +314,8 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
 | Taster 4-polig | 2 | Innentaster, Klingelknopf |
 | Widerstand 1 kΩ / 2 kΩ | je 4 | Spannungsteiler Echo |
-| Breadboard, Jumperkabel | – | Aufbau |
+| Breadboard | 1–2 | Aufbau |
+| Jumperkabel M-M und M-W | 52 | Verkabelung |
 | USB-Kabel (mit Datenleitungen) | 2 | Strom und Programmierung |
 
 ---
@@ -320,7 +325,10 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 1. **Boardpakete** für ESP8266 und ESP32 in der Arduino IDE installieren.
 2. **Bibliotheken**: `Keypad` (Stanley/Brevig) und `Keypad_I2C` (Joe Young).
 3. Hardware **schrittweise** aufbauen und nach jedem Abschnitt testen:
-   I²C-Scanner → Tastenfeld → Sensoren → Kameraknoten.
+   I²C → Tastenfeld → Sensoren → Kameraknoten. Den I²C-Bus prüft der
+   Hauptknoten-Sketch beim Start selbst („Gefundene I2C-Geräte“). Ein
+   fertiger I²C-Scanner findet hier nichts, weil er SDA und SCL andersherum
+   erwartet.
 4. Sketches flashen:
 
 | Knoten | Sketch | Board in der IDE |
@@ -328,8 +336,9 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` und `FESTE_IP` eintragen.
+5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und `FESTE_IP` eintragen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
+7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
 Details, Fehlersuche und Stromversorgung: [`neu/projektdokumentation.md`](neu/projektdokumentation.md).
 
@@ -344,12 +353,19 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 |---|---|
 | `/` | Bedienseite |
 | `/capture` | einzelnes JPEG |
-| `/status` | Zustand und Klingel als JSON |
-| `/freigeben?pw=…` | Freigabe auslösen |
+| `/status` | Zustand, Verbindung und Klingel als JSON |
+| `/freigeben` | Freigabe auslösen (POST, Feld `pw`) |
 
-Das Bild kommt nicht als Videostream, sondern die Seite holt sich alle 700 ms
-ein frisches Einzelbild. Das blockiert keine Verbindung, und die
-Zustandsabfrage (alle 1,5 s) bleibt zuverlässig.
+Das Bild kommt nicht als Videostream, sondern die Seite holt sich laufend ein
+frisches Einzelbild – das nächste immer erst, wenn das vorige angekommen ist.
+Das blockiert keine Verbindung, und die Zustandsabfrage (alle 1,5 s) bleibt
+auch bei langsamem WLAN zuverlässig.
+
+- Meldet sich der Hauptknoten 6 s lang nicht, zeigt das Dashboard **„Keine
+  Verbindung zur Anlage“** statt eines veralteten Zustands.
+- Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf.
+- Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am
+  Tastenfeld.
 
 ---
 
@@ -366,8 +382,19 @@ Die wichtigsten Werte im Sketch des Hauptknotens:
 | `FREI_RUHE_MS` | 2 s | Durchgang so lange frei, bis wieder scharf |
 | `FREIGABE_MAX_MS` | 20 s | spätestens dann wieder scharf |
 | `ALARM_MS` | 15 s | Alarmdauer |
+| `STOERUNG_MS` | 3 s | so lange ohne Echo, bis es Alarm gibt |
 | `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
 | `SPERRE_MS` | 60 s | Sperrdauer |
+
+Im Sketch des Kameraknotens:
+
+| Einstellung | Standard | Bedeutung |
+|---|:---:|---|
+| `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
+| `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
+| `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
+| `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
+| `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
 
 ---
 
@@ -377,6 +404,7 @@ Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
 
 - Das Dashboard läuft über **HTTP**. **Nicht per Portweiterleitung ins Internet freigeben** – für Zugriff von unterwegs WireGuard oder Tailscale nutzen.
 - PIN und Dashboard-Passwort stehen im Klartext im Code.
+- Das Kamerabild sieht jeder im WLAN ohne Passwort; geschützt ist nur das Freischalten.
 - Der Buzzer ist ein Signalgeber, keine Sirene.
 - Bei Stromausfall ist die Anlage aus.
 - Ultraschall reagiert auf Temperatur; die Grundlinie kann driften.
