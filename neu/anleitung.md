@@ -5,10 +5,11 @@ Zwei Boards:
 - **Hauptknoten** – ESP8266 mit Sensoren, Tastenfeld, Buzzer, Innentaster.
   Hier liegt die komplette Alarmlogik.
   Sketch: `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino`
-- **Kameraknoten** – ESP32-CAM mit Kamera, Klingelknopf, Webdashboard.
-  Reiner Komfort, die Anlage läuft auch ohne ihn weiter.
-  Sketch: `kameraknoten/kameraknoten.ino` (nicht das `CameraWebServer`-Beispiel –
-  das spricht nicht mit dem Hauptknoten)
+- **Kameraknoten** – ESP32-CAM mit Kamera, Klingelknopf, Webdashboard und
+  Push-Meldungen. Reiner Komfort, die Anlage läuft auch ohne ihn weiter.
+  Sketch: `kameraknoten/kameraknoten.ino` plus `stream.cpp` im selben Ordner
+  (nicht das `CameraWebServer`-Beispiel – das spricht nicht mit dem
+  Hauptknoten)
 
 Stromversorgung beim Aufbau und Testen: **je ein USB-Kabel pro Board.**
 
@@ -218,7 +219,9 @@ Die Gegenseite sollte glatt sein, der Schall muss zurückkommen.
 1. Bibliotheken installieren: **Keypad** (Mark Stanley) und **Keypad_I2C**
    (Joe Young). Für den ESP32-CAM zusätzlich das Boardpaket „esp32".
 2. Im Kameraknoten-Sketch `WLAN_SSID`, `WLAN_PASSWORT` und `DASHBOARD_PW`
-   eintragen.
+   eintragen. Für Push-Meldungen aufs Handy zusätzlich `NTFY_THEMA` und/oder
+   `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` – Einrichtung in der
+   Projektdokumentation, Abschnitt 7.
 3. Beide Sketches flashen (beim Hauptknoten vorher Buzzer-Kabel von RX
    abziehen). Board für den Kameraknoten: **AI Thinker ESP32-CAM**,
    Partition Scheme **Huge APP (3MB No OTA/1MB SPIFFS)**.
@@ -227,13 +230,15 @@ Die Gegenseite sollte glatt sein, der Schall muss zurückkommen.
 5. Der Hauptknoten misst beim Start die Grundlinie – **Durchgang dabei frei
    halten**. Die vier Werte sollten grob der Rahmenbreite entsprechen.
 6. Hand in den Durchgang → Alarm-Piepen
-7. `1234#` eingeben → Bestätigungston, Anlage geht auf FREI, leiser Dauerton
-8. Durchlaufen → kein Alarm. FREI hält mindestens 5 s, danach schärft die
-   Anlage, sobald der Durchgang 2 s frei ist (spätestens nach 20 s). Der
-   leise Dauerton läuft während der ganzen Freigabe
-9. Dashboard im Browser öffnen: Bild sichtbar, Zustand stimmt
-10. Klingelknopf drücken → Meldung im Dashboard, drei Töne am Buzzer
-11. Im Dashboard Passwort eingeben und freischalten → Anlage geht auf FREI
+7. Während des Alarms `1234#` → Alarm aus, die Anlage bleibt aber scharf
+8. Noch einmal `1234#` → Bestätigungston, Anlage geht auf FREI, leises Ticken
+9. Durchlaufen → kein Alarm. FREI hält mindestens 5 s, danach schärft die
+   Anlage, sobald der Durchgang 2 s frei ist (spätestens nach 20 s). Das
+   Ticken läuft während der ganzen Freigabe
+10. Dashboard im Browser öffnen: Live-Bild sichtbar, Zustand stimmt
+11. Klingelknopf drücken → Ding-Dong am Buzzer, Meldung im Dashboard, Push
+    aufs Handy (falls eingerichtet)
+12. Im Dashboard Passwort eingeben und freischalten → Anlage geht auf FREI
 
 Nach jeder Änderung an der Sensormontage neu starten, damit die Grundlinie
 neu gemessen wird.
@@ -266,8 +271,11 @@ jemand einen Sensor zuhält.
 **Keypad reagiert falsch:** `zeilenPins` und `spaltenPins` im Sketch
 tauschen.
 
-**Buzzer bleibt stumm oder klickt nur:** Es ist ein passiver Buzzer. In
-`tonAn()`/`tonAus()` `tone()`/`noTone()` statt `digitalWrite()` verwenden.
+**Buzzer bleibt stumm oder klickt nur:** Es ist ein passiver Buzzer. Im
+Sketch `PASSIV_HZ` auf z. B. 2000 setzen.
+
+**Ticken bei FREI zu laut:** `BUZZER_LEISE_PWM` oder `FREI_TICK_MS`
+verkleinern; `FREI_TICK_MS = 0` schaltet es ganz ab.
 
 **Anlage springt nach der Freigabe sofort wieder auf SCHARF:** Alter
 Sketch-Stand. Den aktuellen `alarmanlage_hauptknoten.ino` flashen.

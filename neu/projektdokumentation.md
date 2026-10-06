@@ -24,7 +24,7 @@ Freigeschaltet wird auf drei Wegen:
 |---|---|
 | Anlage scharf, jemand geht durch | Alarm-Piepen, 15 s lang |
 | Richtige PIN eingegeben | Bestätigungston, Anlage geht auf FREI |
-| Zustand FREI | leiser Dauerton während der gesamten Freigabe |
+| Zustand FREI | leises Ticken, einmal pro Sekunde |
 | Die ersten 5 s nach der Freigabe | kein Alarm, egal was die Sensoren sehen |
 | Nach 5 s | Anlage schärft, sobald der Durchgang 2 s am Stück frei ist |
 | Nach 20 s | Anlage schärft auf jeden Fall, auch wenn noch jemand drinsteht |
@@ -33,7 +33,9 @@ Freigeschaltet wird auf drei Wegen:
 | 5× falsche PIN | Tastenfeld 60 s gesperrt |
 | Ein Sensor liefert 3 s lang kein Echo (abgedeckt, abgesteckt) | Alarm, einmal pro Störung |
 | Ein Sensor hat schon beim Start kein Echo | wird nicht überwacht, Meldung im Monitor |
-| Klingelknopf gedrückt | drei Töne, Meldung im Dashboard |
+| Freigabe während ALARM (PIN, Taster oder Dashboard) | nur Alarm aus, Anlage bleibt scharf – erst die nächste Freigabe gibt frei |
+| Klingelknopf gedrückt | Ding-Dong, Meldung im Dashboard, Push mit Foto aufs Handy |
+| Alarm | zusätzlich Push mit Foto aufs Handy |
 | Im Dashboard freigeschaltet | wie richtige PIN |
 
 ### Aufbau: zwei Knoten mit klarer Rollenverteilung
@@ -385,8 +387,15 @@ P0 bleibt frei. Der Sketch prüft daran, ob die Abfrage des Expanders
 geklappt hat – ein gestörter Lesewert soll die Anlage nicht freigeben.
 
 Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
-`S` auf HIGH schaltet ihn ein. Reagiert dein Modul andersherum, in `tonAn()`
-und `tonAus()` HIGH und LOW tauschen.
+`S` auf HIGH schaltet ihn ein. Bei einem **passiven** Buzzer (piept nicht von
+selbst, klickt nur) im Sketch `PASSIV_HZ` auf z. B. 2000 setzen. Reagiert dein
+Modul andersherum, also bei LOW, in `buzzer()` und `setup()` HIGH und LOW
+tauschen.
+
+Die Klingel spielt ein Ding-Dong mit zwei Tonhöhen. Auf einem aktiven Buzzer
+klingt das etwas rau, weil er eigentlich nur einen Ton kann; auf einem
+passiven klingt es sauber. Ist es zu schräg, `KLINGEL_DING_HZ` und
+`KLINGEL_DONG_HZ` auf 0 setzen – dann bleibt der Rhythmus „kurz – lang“.
 
 Beim KY-012 ist der mittlere Pin meist gar nicht angeschlossen – der Buzzer
 hängt dann direkt zwischen `S` und `−` und zieht seine 20–30 mA aus dem
@@ -478,13 +487,15 @@ Vorhänge in der Messlinie stören – Sensor dann versetzen.
 2. Beim Start misst der ESP die Grundlinie. **Durchgang dabei frei halten.**
    Die vier Werte sollten grob der Rahmenbreite entsprechen.
 3. Hand in den Durchgang → Alarm-Piepen.
-4. Am Keypad `1234#` → Bestätigungston, Anlage geht auf FREI, leiser
-   Dauerton.
-5. Durchlaufen → kein Alarm. Die Anlage bleibt mindestens 5 s auf FREI und
+4. Noch während des Alarms `1234#` → ein langer Piep, der Alarm ist aus,
+   die Anlage bleibt aber scharf (Monitor: `Alarm ausgeschaltet`).
+5. Noch einmal `1234#` → Bestätigungston, Anlage geht auf FREI, leises
+   Ticken.
+6. Durchlaufen → kein Alarm. Die Anlage bleibt mindestens 5 s auf FREI und
    schärft danach, sobald der Durchgang 2 s frei ist, spätestens nach 20 s
-   (Monitor: `Freigabe abgelaufen`, `>> SCHARF`). Der leise Ton hört dann auf.
-6. Fünfmal eine falsche PIN → Tastenfeld ist 60 s gesperrt.
-7. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm, im Monitor
+   (Monitor: `Freigabe abgelaufen`, `>> SCHARF`). Das Ticken hört dann auf.
+7. Fünfmal eine falsche PIN → Tastenfeld ist 60 s gesperrt.
+8. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm, im Monitor
    `Sensor x: seit 3 s kein Echo`. Tuch weg → `Echo wieder da`.
 
 Ab hier funktioniert die Alarmanlage vollständig. Alles Weitere ist Zugabe.
@@ -566,6 +577,12 @@ Im Sketch `kameraknoten/kameraknoten.ino` eintragen – **nicht** im
 - `WLAN_SSID` und `WLAN_PASSWORT`
 - `DASHBOARD_PW` – das Passwort fürs Freischalten aus der Ferne
 - `FESTE_IP` – die feste Adresse fürs Dashboard (siehe unten)
+- optional `NTFY_THEMA` bzw. `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` für
+  Push-Meldungen aufs Handy (siehe Abschnitt 7)
+
+Im Ordner `kameraknoten` liegen zwei Dateien: `kameraknoten.ino` und
+`stream.cpp` (das Live-Bild). Beide gehören zusammen – die Arduino IDE zeigt
+`stream.cpp` als zweiten Reiter und kompiliert sie automatisch mit.
 
 **Feste IP wählen:** Einmal mit `FESTE_IP_NUTZEN = false` flashen und
 ablesen, welche Adresse das WLAN automatisch vergibt, z. B. `192.168.0.37`.
@@ -590,14 +607,16 @@ manchen Android-Handys nicht – dann die IP nehmen.
 
 ### Schritt 15 – Gesamttest
 
-1. Dashboard zeigt das Kamerabild, aktualisiert sich etwa jede Sekunde.
+1. Dashboard zeigt das Live-Bild, oben links steht „Live“.
 2. Zustandsanzeige stimmt mit dem überein, was der Hauptknoten im Monitor
    meldet. Löst du am Türrahmen den Alarm aus, springt sie auf ALARM.
    Ziehst du den Draht an GPIO13 ab, steht nach ein paar Sekunden „Keine
    Verbindung zur Anlage“.
-3. Klingelknopf drücken → drei Töne am Buzzer, Meldung im Dashboard.
+3. Klingelknopf drücken → Ding-Dong am Buzzer, Meldung im Dashboard und –
+   falls eingerichtet – Push aufs Handy.
 4. Im Dashboard Passwort eingeben, freischalten → Anlage geht auf FREI,
-   Bestätigungston.
+   Bestätigungston. Läuft gerade ein Alarm, heißt der Knopf „Alarm
+   ausschalten“ und schaltet erst nur den Alarm aus.
 5. USB-Kabel vom ESP32-CAM abziehen → die Alarmanlage muss unverändert
    weiterlaufen. Das ist der wichtigste Test des ganzen Aufbaus.
 6. ESP32-CAM weiter ohne Strom lassen, Link-Drähte stecken lassen, am
@@ -611,34 +630,106 @@ manchen Android-Handys nicht – dann die IP nehmen.
 
 ---
 
-## 7. Wie das Dashboard funktioniert
+## 7. Dashboard und Push-Meldungen
 
-Der ESP32-CAM stellt vier Adressen bereit:
+Erreichbar ist das Dashboard unter der IP, die der Kameraknoten beim Start
+ausgibt, oder unter `http://alarmanlage.local` (mDNS).
+
+### Was die Seite zeigt
+
+- **Live-Bild** – oben links steht „Live“.
+- **Zustand** – Scharf, Freigegeben oder ALARM, alle 1,5 s aktualisiert. Der
+  Hauptknoten meldet seinen Zustand alle 2 s; bleibt das 6 s lang aus, steht
+  dort „Keine Verbindung zur Anlage“ statt eines veralteten Zustands.
+- **Freischalten** mit Passwort. Während eines Alarms heißt der Knopf
+  „Alarm ausschalten“: Der erste Druck schaltet nur den Alarm aus, die Anlage
+  bleibt scharf; der zweite gibt frei. Nach 5 falschen Passwörtern ist das
+  Freischalten 60 s gesperrt – wie am Tastenfeld.
+- **Ereignisse** – die letzten 10: Klingel, Alarm, Freigaben, falsche
+  Passwörter, Verbindung zum Hauptknoten. Mit Uhrzeit, sobald der
+  Kameraknoten sie aus dem Internet geholt hat, sonst „vor 3 min“. Nach einem
+  Neustart ist die Liste leer.
+- **Kamera** (aufklappen) – Auflösung, Kompression und „Bild um 180°
+  drehen“. Die Einstellungen gelten sofort und bleiben auch nach einem
+  Neustart erhalten.
+
+### Flüssiges Bild
+
+Das Live-Bild ist ein MJPEG-Stream auf **Port 81**. Er läuft auf einem
+eigenen kleinen Webserver mit eigenem Task (`stream.cpp`), damit Zustand und
+Freigabe auf Port 80 nie auf das Bild warten müssen.
+
+Wie flüssig es läuft, hängt fast nur an der Datenmenge pro Bild:
+
+| Auflösung | Eindruck |
+|---|---|
+| 320 × 240 | sehr flüssig – für die Klingel reicht das oft |
+| 640 × 480 | Standard, guter Kompromiss |
+| 800 × 600 und mehr | schärfer, aber deutlich ruckeliger |
+
+Mehr **Kompression** (Regler nach rechts) macht die Bilder kleiner und den
+Stream flüssiger, aber unschärfer. Bei schwachem WLAN zuerst die Auflösung
+senken.
+
+Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter bekommt
+nach 5 s automatisch Einzelbilder – oben links steht dann „Einzelbilder“.
+Das ist langsamer, aber er sieht etwas.
+
+### Adressen
 
 | Adresse | Zweck |
 |---|---|
 | `/` | die Bedienseite |
+| `:81/stream` | Live-Bild (MJPEG) |
 | `/capture` | ein einzelnes JPEG |
-| `/status` | Zustand und Klingel als JSON |
-| `/freigeben` | Freigabe auslösen (POST, Feld `pw`) |
+| `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
+| `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
+| `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
 
-Das Passwort wird per POST geschickt und landet so nicht in der Adresszeile
-oder im Browserverlauf. Nach 5 falschen Passwörtern ist das Freischalten
-60 s gesperrt – wie am Tastenfeld.
+Das Passwort geht per POST und landet so nicht in der Adresszeile oder im
+Browserverlauf.
 
-Das Bild wird nicht als echter Videostream übertragen, sondern die Seite
-holt sich laufend ein frisches Einzelbild – das nächste immer erst, wenn das
-vorige angekommen ist, damit sich bei langsamem WLAN nichts staut. Das ist deutlich einfacher im
-Code und blockiert die Verbindung nicht – ein MJPEG-Stream belegt sonst
-dauerhaft einen Socket, und die Zustandsabfrage kommt nicht mehr durch. Für
-eine Türklingel reicht das allemal.
+### Push-Meldungen aufs Handy
 
-Die Zustandsanzeige wird alle 1,5 s aktualisiert. Der Hauptknoten meldet
-seinen Zustand alle 2 s; bleibt das 6 s lang aus, zeigt das Dashboard
-„Keine Verbindung zur Anlage“ statt eines veralteten Zustands.
+Der Kameraknoten schickt eine Push-Meldung,
 
-Erreichbar ist das Dashboard unter der IP, die der Kameraknoten beim Start
-ausgibt, oder unter `http://alarmanlage.local` (mDNS).
+- wenn jemand klingelt – mit Foto, höchstens eine pro 15 s,
+- bei Alarm – mit Foto,
+- wenn der Hauptknoten nicht mehr antwortet – als Text.
+
+Zwei Dienste sind eingebaut, man kann einen oder beide nutzen. E-Mail ist
+absichtlich nicht dabei: Sie braucht ein Mailkonto mit App-Passwort und eine
+zusätzliche Bibliothek, kommt oft mit Verzögerung an und ist für ein
+schnelles „Es klingelt“ der schlechteste Weg.
+
+**ntfy** – am einfachsten, kein Konto nötig:
+
+1. App „ntfy“ aufs Handy laden (Android und iOS, kostenlos).
+2. In der App ein Thema abonnieren, mit einem langen, zufälligen Namen, z. B.
+   `alarmanlage-k7x2q9wm`. **Der Name ist das einzige Geheimnis** – wer ihn
+   kennt, liest mit. Also nicht einfach `alarmanlage` nehmen.
+3. Denselben Namen im Sketch bei `NTFY_THEMA` eintragen.
+
+**Telegram**:
+
+1. In Telegram den Kontakt `@BotFather` öffnen, `/newbot` schicken und den
+   Anweisungen folgen. Am Ende steht dort der **Token**, z. B.
+   `123456789:AAH…` – bei `TELEGRAM_TOKEN` eintragen.
+2. Die eigene **Chat-ID** herausfinden, z. B. über den Kontakt
+   `@userinfobot` – bei `TELEGRAM_CHAT` eintragen.
+3. Dem neuen Bot einmal irgendeine Nachricht schicken. Vorher darf er dir
+   nicht schreiben.
+
+Flashen, dann steht im Monitor `Push aktiv: ntfy Telegram`. Klingelknopf
+drücken → im Monitor `Push ntfy: gesendet` bzw. `Push Telegram: gesendet`,
+ein paar Sekunden später ist die Meldung auf dem Handy.
+
+Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
+nur die Meldungen kommen nicht an.
+
+> **Token und Thema nicht auf GitHub hochladen** – genau wie das
+> WLAN-Passwort. Wer den Telegram-Token hat, kann als euer Bot schreiben;
+> wer das ntfy-Thema kennt, liest mit.
 
 ---
 
@@ -654,8 +745,11 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | `FREIGABE_MS` | Mindestdauer der Freigabe, Standard 5 s |
 | `FREI_RUHE_MS` | wie lange der Durchgang danach frei sein muss, bis wieder scharf, Standard 2 s |
 | `FREIGABE_MAX_MS` | spätestens dann wird wieder scharf, Standard 20 s |
-| `BUZZER_LEISE_PWM` | Lautstärke des Dauertons während FREI (0–1023), Standard 80 |
 | `ALARM_MS` | wie lange der Alarm läuft, Standard 15 s |
+| `KLINGEL_DING_HZ` / `KLINGEL_DONG_HZ` | Tonhöhen des Ding-Dong, Standard 659 und 523 Hz; 0 = ohne Tonhöhe |
+| `FREI_TICK_MS` / `FREI_TICK_PAUSE_MS` | Freizeichen: Länge eines Ticks und Pause dazwischen, Standard 30 ms und 1 s; `FREI_TICK_MS = 0` schaltet es ab |
+| `BUZZER_LEISE_PWM` | Lautstärke des Ticks (1–1023), Standard 80 |
+| `PASSIV_HZ` | 0 bei aktivem Buzzer; bei passivem die Tonhöhe fürs Piepen, z. B. 2000 |
 | `STOERUNG_MS` | wie lange ein Sensor ohne Echo sein darf, bis es Alarm gibt, Standard 3 s |
 | `MAX_FEHLVERSUCHE` | Fehlversuche bis zur Sperre, Standard 5 |
 | `SPERRE_MS` | Sperrdauer, Standard 60 s |
@@ -671,7 +765,13 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
 | `FESTE_IP_NUTZEN` / `FESTE_IP` | feste Adresse fürs Dashboard; muss im Netz des WLANs liegen, sonst bleibt es bei der automatisch vergebenen |
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
-| `FRAMESIZE_VGA` | Bildgröße, kleiner = flüssiger |
+| `NTFY_THEMA` / `NTFY_SERVER` | Push über ntfy; leer = aus (siehe Abschnitt 7) |
+| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | Push über Telegram; leer = aus |
+| `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
+| `ZEITZONE` | für die Uhrzeit in Ereignissen und Push, Standard Deutschland |
+
+Auflösung, Kompression und Bilddrehung stellst du im Dashboard ein, nicht im
+Code.
 
 ---
 
@@ -687,14 +787,20 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 | Beim Start `Sensor x: KEIN ECHO - wird NICHT ueberwacht` | Sensor falsch verkabelt oder Gegenseite schluckt den Schall – prüfen, Reset |
 | Alarm, im Monitor `seit 3 s kein Echo` | Sensor abgedeckt, Kabel locker oder Sensor verrutscht |
 | Keypad meldet falsche Tasten | `zeilenPins` und `spaltenPins` im Sketch tauschen |
-| Buzzer stumm oder klickt nur | Passiver Buzzer – in `tonAn()`/`tonAus()` `tone()`/`noTone()` statt `digitalWrite()` verwenden |
-| Leiser Dauerton bei FREI ist laut oder knarzt | `BUZZER_LEISE_PWM` ändern – manche aktiven Buzzer lassen sich per PWM kaum leiser machen |
+| Buzzer stumm oder klickt nur | Passiver Buzzer – `PASSIV_HZ` auf z. B. 2000 setzen |
+| Ticken bei FREI zu laut oder zu leise | `BUZZER_LEISE_PWM` bzw. `FREI_TICK_MS` ändern; `FREI_TICK_MS = 0` schaltet es ab |
+| Ding-Dong klingt schräg | aktiver Buzzer kann eigentlich nur einen Ton – `KLINGEL_DING_HZ` und `KLINGEL_DONG_HZ` auf 0 oder passiven Buzzer nehmen |
 | Anlage springt nach der Freigabe sofort wieder auf SCHARF | alter Sketch-Stand – aktuellen `alarmanlage_hauptknoten.ino` flashen |
 | Kamera läuft auf dem Adapter, einzeln verkabelt aber nicht (Monitor leer, IP nicht erreichbar) | falscher GND-Pin – nur den GND neben 5V benutzen; Kabel auf IO12 statt IO13; Adapter-Buchsen spiegelverkehrt gesteckt – siehe Schritt 12 |
 | Kamerabild schwarz, `Camera probe failed` | Flachbandkabel sitzt nicht richtig – Stecker öffnen, neu einschieben |
 | `Brownout detector was triggered` | Spannung bricht ein – anderes Kabel, anderer Port, Elko am Board |
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |
 | Dashboard zeigt „Keine Verbindung zur Anlage“ | Hauptknoten aus, Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
+| Beim Kompilieren: `streamStarten` nicht gefunden | `stream.cpp` fehlt im Ordner `kameraknoten` |
+| Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser streamt schon, oder Port 81 wird im Netz blockiert |
+| Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |
+| Push kommt nicht an | Monitor zeigt `Push … FEHLER`: Thema bzw. Token und Chat-ID prüfen; bei Telegram dem Bot zuerst selbst eine Nachricht schicken; ohne Internet geht kein Push |
+| Ereignisse ohne Uhrzeit, nur „vor … min“ | Kameraknoten kommt nicht ins Internet (NTP) – Dashboard geht trotzdem |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
 | Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 oder D4 auf LOW – siehe Schritt 15, Test 6 |
 | Board nicht erkannt | siehe 5.4 |
@@ -728,8 +834,15 @@ benannt:
 - Ultraschall reagiert auf Temperatur. Bei starken Schwankungen im
   Außenbereich driftet die Grundlinie.
 - Der Außenkasten ist nicht gegen Abreißen gesichert.
-- Es wird nichts aufgezeichnet. Wer klingelt, während niemand ins Dashboard
-  schaut, hinterlässt keine Spur.
+- Es wird nichts dauerhaft aufgezeichnet. Die Ereignisliste hält die
+  letzten 10 Einträge bis zum Neustart; Fotos gibt es nur in den
+  Push-Meldungen.
+- Push-Meldungen prüfen das Zertifikat des Servers nicht
+  (`setInsecure()`). Verschlüsselt ist die Verbindung trotzdem, aber jemand,
+  der sich gezielt dazwischenschaltet, könnte mitlesen. Für ein
+  Funktionsmuster vertretbar, für eine echte Anlage nicht.
+- Telegram-Token und ntfy-Thema stehen im Klartext im Code.
+- Das Live-Bild kann immer nur ein Browser gleichzeitig streamen.
 
 ---
 
@@ -749,8 +862,18 @@ benannt:
    müssten umziehen.
 6. **Türkontakt** mit der IR-Reflexlichtschranke, damit die Anlage weiß, ob
    die Tür überhaupt zu ist.
-7. **Ereignis-Log** mit Zeitstempeln. Der ESP32-CAM holt sich die Zeit per
-   NTP, für den Betrieb ohne Internet käme die DS1307 zum Einsatz.
+7. **Ereignisse dauerhaft speichern** – bisher hält das Dashboard die
+   letzten 10 nur bis zum Neustart. Im Flash des ESP32-CAM ist Platz; für
+   die Uhrzeit ohne Internet käme die DS1307 zum Einsatz.
+8. **Status-LED** innen: Am zweiten Expander sind P2 bis P7 noch frei. Eine
+   LED mit Vorwiderstand gegen 3,3 V, die bei FREI leuchtet und bei ALARM
+   blinkt – das 3D-Modell der Innenseite hat sie schon.
+9. **Nachtmodus** – zu einer Uhrzeit das Freizeichen und die Klingel am
+   Buzzer stumm schalten, Push aber weiter senden.
+10. **Gäste-PIN** – eine zweite PIN, die nur zu bestimmten Zeiten gilt oder
+    sich nach einmaliger Benutzung selbst löscht.
+11. **Notstrom** – eine Powerbank mit Durchladefunktion zwischen Netzteil
+    und Anlage überbrückt Stromausfälle.
 
 ---
 
@@ -761,7 +884,8 @@ Alles Aktuelle liegt im Ordner `neu`:
 | Datei | Inhalt |
 |---|---|
 | `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino` | Sketch für den ESP8266 – Sensoren, Keypad, Alarmlogik |
-| `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard |
+| `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard, Push |
+| `kameraknoten/stream.cpp` | gehört zum Kameraknoten: Live-Bild auf Port 81 |
 | `anleitung.md` | Kurzfassung der Verkabelung |
 | `steckanleitung.md` | Steckanleitung, Kabel für Kabel |
 | `projektdokumentation.md` | dieses Dokument |
