@@ -1,0 +1,338 @@
+solid messlinien
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 298.00
+   vertex 20.00 2.00 298.00
+   vertex 900.00 2.00 298.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 298.00
+   vertex 900.00 2.00 298.00
+   vertex 900.00 -2.00 298.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 302.00
+   vertex 900.00 -2.00 302.00
+   vertex 900.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 302.00
+   vertex 900.00 2.00 302.00
+   vertex 20.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 298.00
+   vertex 900.00 -2.00 298.00
+   vertex 900.00 -2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 298.00
+   vertex 900.00 -2.00 302.00
+   vertex 20.00 -2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 298.00
+   vertex 20.00 2.00 298.00
+   vertex 20.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 298.00
+   vertex 20.00 2.00 302.00
+   vertex 900.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 298.00
+   vertex 900.00 2.00 298.00
+   vertex 900.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 298.00
+   vertex 900.00 2.00 302.00
+   vertex 900.00 -2.00 302.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 298.00
+   vertex 20.00 -2.00 298.00
+   vertex 20.00 -2.00 302.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 298.00
+   vertex 20.00 -2.00 302.00
+   vertex 20.00 2.00 302.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 698.00
+   vertex 20.00 2.00 698.00
+   vertex 900.00 2.00 698.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 698.00
+   vertex 900.00 2.00 698.00
+   vertex 900.00 -2.00 698.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 702.00
+   vertex 900.00 -2.00 702.00
+   vertex 900.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 702.00
+   vertex 900.00 2.00 702.00
+   vertex 20.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 698.00
+   vertex 900.00 -2.00 698.00
+   vertex 900.00 -2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 698.00
+   vertex 900.00 -2.00 702.00
+   vertex 20.00 -2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 698.00
+   vertex 20.00 2.00 698.00
+   vertex 20.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 698.00
+   vertex 20.00 2.00 702.00
+   vertex 900.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 698.00
+   vertex 900.00 2.00 698.00
+   vertex 900.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 698.00
+   vertex 900.00 2.00 702.00
+   vertex 900.00 -2.00 702.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 698.00
+   vertex 20.00 -2.00 698.00
+   vertex 20.00 -2.00 702.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 698.00
+   vertex 20.00 -2.00 702.00
+   vertex 20.00 2.00 702.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 1098.00
+   vertex 20.00 2.00 1098.00
+   vertex 900.00 2.00 1098.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 1098.00
+   vertex 900.00 2.00 1098.00
+   vertex 900.00 -2.00 1098.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 1102.00
+   vertex 900.00 -2.00 1102.00
+   vertex 900.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 1102.00
+   vertex 900.00 2.00 1102.00
+   vertex 20.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 1098.00
+   vertex 900.00 -2.00 1098.00
+   vertex 900.00 -2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 1098.00
+   vertex 900.00 -2.00 1102.00
+   vertex 20.00 -2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 1098.00
+   vertex 20.00 2.00 1098.00
+   vertex 20.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 1098.00
+   vertex 20.00 2.00 1102.00
+   vertex 900.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 1098.00
+   vertex 900.00 2.00 1098.00
+   vertex 900.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 1098.00
+   vertex 900.00 2.00 1102.00
+   vertex 900.00 -2.00 1102.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 1098.00
+   vertex 20.00 -2.00 1098.00
+   vertex 20.00 -2.00 1102.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 1098.00
+   vertex 20.00 -2.00 1102.00
+   vertex 20.00 2.00 1102.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 1498.00
+   vertex 20.00 2.00 1498.00
+   vertex 900.00 2.00 1498.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 -1.0000
+  outer loop
+   vertex 20.00 -2.00 1498.00
+   vertex 900.00 2.00 1498.00
+   vertex 900.00 -2.00 1498.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 1502.00
+   vertex 900.00 -2.00 1502.00
+   vertex 900.00 2.00 1502.00
+  endloop
+ endfacet
+ facet normal 0.0000 0.0000 1.0000
+  outer loop
+   vertex 20.00 -2.00 1502.00
+   vertex 900.00 2.00 1502.00
+   vertex 20.00 2.00 1502.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 1498.00
+   vertex 900.00 -2.00 1498.00
+   vertex 900.00 -2.00 1502.00
+  endloop
+ endfacet
+ facet normal 0.0000 -1.0000 0.0000
+  outer loop
+   vertex 20.00 -2.00 1498.00
+   vertex 900.00 -2.00 1502.00
+   vertex 20.00 -2.00 1502.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 1498.00
+   vertex 20.00 2.00 1498.00
+   vertex 20.00 2.00 1502.00
+  endloop
+ endfacet
+ facet normal 0.0000 1.0000 0.0000
+  outer loop
+   vertex 900.00 2.00 1498.00
+   vertex 20.00 2.00 1502.00
+   vertex 900.00 2.00 1502.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 1498.00
+   vertex 900.00 2.00 1498.00
+   vertex 900.00 2.00 1502.00
+  endloop
+ endfacet
+ facet normal 1.0000 0.0000 0.0000
+  outer loop
+   vertex 900.00 -2.00 1498.00
+   vertex 900.00 2.00 1502.00
+   vertex 900.00 -2.00 1502.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 1498.00
+   vertex 20.00 -2.00 1498.00
+   vertex 20.00 -2.00 1502.00
+  endloop
+ endfacet
+ facet normal -1.0000 0.0000 0.0000
+  outer loop
+   vertex 20.00 2.00 1498.00
+   vertex 20.00 -2.00 1502.00
+   vertex 20.00 2.00 1502.00
+  endloop
+ endfacet
+endsolid messlinien

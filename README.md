@@ -1,0 +1,419 @@
+<div align="center">
+
+# 🚨 Alarmanlage – Durchgangsüberwachung für den Türrahmen
+
+**Vier Ultraschallsensoren · PIN-Tastenfeld · Kamera · Klingel · Web-Dashboard**
+
+![ESP8266](https://img.shields.io/badge/Hauptknoten-ESP8266-blue?logo=espressif&logoColor=white)
+![ESP32-CAM](https://img.shields.io/badge/Kameraknoten-ESP32--CAM-red?logo=espressif&logoColor=white)
+![Arduino](https://img.shields.io/badge/IDE-Arduino-00979D?logo=arduino&logoColor=white)
+![Status](https://img.shields.io/badge/Status-Funktionsmuster-yellow)
+
+<img src="docs/bilder/01_gesamt_aussen.png" alt="3D-Modell der Alarmanlage am Türrahmen, Ansicht von außen" width="55%">
+
+*3D-Modell: Türrahmen mit vier Messlinien (rot) und dem Außenkasten mit Kamera, Klingel und Tastenfeld.*
+
+</div>
+
+---
+
+## 📑 Inhalt
+
+1. [Was die Anlage kann](#-was-die-anlage-kann)
+2. [3D-Modelle](#-3d-modelle)
+3. [Systemaufbau](#-systemaufbau)
+4. [Ablauf und Zustände](#-ablauf-und-zustände)
+5. [Verkabelung](#-verkabelung)
+6. [Teileliste](#-teileliste)
+7. [Inbetriebnahme](#-inbetriebnahme)
+8. [Web-Dashboard](#-web-dashboard)
+9. [Einstellungen](#-einstellungen)
+10. [Grenzen](#-grenzen)
+11. [Projektstruktur](#-projektstruktur)
+
+---
+
+## ✨ Was die Anlage kann
+
+Vier Ultraschallsensoren messen quer durch die Türöffnung. Steht jemand in der
+Messlinie, ohne dass die Anlage vorher freigeschaltet wurde, gibt es **Alarm**.
+
+Freigeschaltet wird auf drei Wegen:
+
+| 🔑 Weg | Wo | Wie |
+|---|---|---|
+| **Von außen** | Außenkasten | 4×4-Tastenfeld mit PIN |
+| **Von innen** | Innenseite | Taster |
+| **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
+
+> **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
+> Hauptknoten. Fällt WLAN, Router oder die Kamera aus, überwacht und
+> alarmiert die Anlage unverändert weiter. Das Dashboard ist Komfort, keine
+> Voraussetzung.
+
+---
+
+## 🧊 3D-Modelle
+
+Alle Modelle liegen als **STL-Dateien** im Ordner [`docs/modelle`](docs/modelle).
+GitHub zeigt STL-Dateien direkt im Browser als drehbares 3D-Modell an –
+einfach auf den Dateilink klicken.
+
+### Gesamtansicht
+
+<table>
+<tr>
+<td align="center" width="50%">
+<img src="docs/bilder/01_gesamt_aussen.png" alt="Außenseite"><br>
+<b>Außenseite</b> – Kamera, Klingel, Tastenfeld
+</td>
+<td align="center" width="50%">
+<img src="docs/bilder/02_gesamt_innen.png" alt="Innenseite"><br>
+<b>Innenseite</b> – Hauptknoten mit Buzzer, Innentaster
+</td>
+</tr>
+</table>
+
+📦 Interaktiv: [`alarmanlage_gesamt.stl`](docs/modelle/alarmanlage_gesamt.stl) ·
+[`messlinien.stl`](docs/modelle/messlinien.stl)
+
+### Sensorhöhen
+
+Alle vier Sensoren sitzen auf **einer** Seite des Rahmens und messen waagerecht
+auf die gegenüberliegende Zarge. So werden Kinder, Erwachsene und jemand, der
+sich duckt, erfasst.
+
+<div align="center">
+<img src="docs/bilder/04_front_sensorhoehen.png" alt="Frontansicht mit Sensorhöhen" width="45%">
+</div>
+
+| Sensor | Höhe | Erfasst |
+|:---:|:---:|---|
+| 4 | 150 cm | Oberkörper / Kopf |
+| 3 | 110 cm | Rumpf |
+| 2 | 70 cm | Hüfte / Kinder |
+| 1 | 30 cm | Beine, geduckte Personen |
+
+📦 Interaktiv: [`tuerrahmen_mit_sensoren.stl`](docs/modelle/tuerrahmen_mit_sensoren.stl)
+
+### Außenkasten und Innenseite
+
+<table>
+<tr>
+<td align="center" width="50%">
+<img src="docs/bilder/05_aussenkasten.png" alt="Außenkasten" width="75%"><br>
+<b>Außenkasten</b><br>ESP32-CAM-Linse · Klingelknopf · 4×4-Tastenfeld
+</td>
+<td align="center" width="50%">
+<img src="docs/bilder/06_innenseite.png" alt="Innenseite" width="75%"><br>
+<b>Innenseite</b><br>Hauptknoten · Buzzer · Status-LED · Innentaster
+</td>
+</tr>
+</table>
+
+📦 Interaktiv: [`aussenkasten.stl`](docs/modelle/aussenkasten.stl) ·
+[`innenseite.stl`](docs/modelle/innenseite.stl)
+
+### Bauteile
+
+<table>
+<tr>
+<td align="center" width="33%">
+<img src="docs/bilder/07_hcsr04.png" alt="HC-SR04" width="85%"><br>
+<b>HC-SR04</b> (×4)<br>
+<a href="docs/modelle/sensor_hcsr04.stl">STL</a>
+</td>
+<td align="center" width="33%">
+<img src="docs/bilder/09_esp32cam.png" alt="ESP32-CAM" width="70%"><br>
+<b>ESP32-CAM</b><br>
+<a href="docs/modelle/esp32cam_modul.stl">STL</a>
+</td>
+<td align="center" width="33%">
+<img src="docs/bilder/08_breadboard.png" alt="Breadboard" width="100%"><br>
+<b>Breadboard-Aufbau</b> Hauptknoten<br>
+<a href="docs/modelle/breadboard_hauptknoten.stl">STL</a>
+</td>
+</tr>
+</table>
+
+> Die Modelle sind vereinfachte Darstellungen zur Veranschaulichung (Maße in
+> Millimetern, grob maßstäblich). Sie werden mit
+> [`docs/modelle_erzeugen.py`](docs/modelle_erzeugen.py) erzeugt
+> (`python docs/modelle_erzeugen.py docs`, benötigt `numpy`, `matplotlib`,
+> `pillow`).
+
+---
+
+## 🏗️ Systemaufbau
+
+Zwei Knoten mit klarer Rollenverteilung, verbunden über **zwei Drähte
+seriell** – kein Funk, kein Broker, kein Raspberry Pi.
+
+```mermaid
+flowchart LR
+    subgraph HK["🧠 Hauptknoten · ESP8266 (NodeMCU)"]
+        direction TB
+        LOGIK["Alarmlogik<br/>Zustandsmaschine"]
+        S["4× HC-SR04<br/>Ultraschall"]
+        PCF["2× PCF8574<br/>I²C-Expander"]
+        KP["4×4 Tastenfeld"]
+        TI["Innentaster"]
+        BZ["🔔 Buzzer"]
+        S --> LOGIK
+        PCF --> LOGIK
+        KP --> PCF
+        TI --> PCF
+        LOGIK --> BZ
+    end
+
+    subgraph KK["📷 Kameraknoten · ESP32-CAM"]
+        direction TB
+        CAM["Kamera"]
+        KL["Klingelknopf"]
+        WEB["Webserver<br/>Dashboard"]
+        CAM --> WEB
+        KL --> WEB
+    end
+
+    HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
+    WEB <-->|WLAN| BROWSER["💻 Browser"]
+```
+
+| Knoten | Aufgabe |
+|---|---|
+| **Hauptknoten** (ESP8266) | Sensoren, Tastenfeld, Buzzer, Innentaster – die komplette Alarmlogik |
+| **Kameraknoten** (ESP32-CAM) | Kamera, Klingelknopf, Webdashboard |
+
+**Warum zwei Boards?** Der ESP8266 kann keine Kamera (zu wenig RAM, keine
+Schnittstelle). Das 4×4-Tastenfeld würde 8 GPIOs belegen – mit den
+PCF8574-Expandern hängt es stattdessen am I²C-Bus und braucht nur 2 Leitungen.
+
+---
+
+## 🔄 Ablauf und Zustände
+
+```mermaid
+stateDiagram-v2
+    [*] --> SCHARF: Start + Grundlinie messen
+
+    SCHARF --> ALARM: Sensor löst aus
+    ALARM --> SCHARF: nach 15 s
+
+    SCHARF --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
+    ALARM --> FREI: richtige PIN
+
+    FREI --> FREI: erneute Freigabe<br/>(Zeit beginnt von vorn)
+    FREI --> SCHARF: ≥ 5 s und Durchgang 2 s frei<br/>oder spätestens nach 20 s
+
+    note right of SCHARF
+        5× falsche PIN sperrt nur das
+        Tastenfeld für 60 s. Innentaster
+        und Dashboard funktionieren weiter.
+    end note
+```
+
+| Situation | Was passiert |
+|---|---|
+| Anlage scharf, jemand geht durch | 🔊 Alarm-Piepen, 15 s lang |
+| Richtige PIN | ✅ Bestätigungston, Anlage geht auf **FREI** |
+| Zustand FREI | leiser Dauerton während der gesamten Freigabe |
+| Erste 5 s nach Freigabe | kein Alarm, egal was die Sensoren sehen |
+| Nach 5 s | schärft, sobald der Durchgang 2 s am Stück frei ist |
+| Nach 20 s | schärft **auf jeden Fall** |
+| 5× falsche PIN | Tastenfeld 60 s gesperrt |
+| Klingelknopf | drei Töne, Meldung im Dashboard |
+
+### So misst die Anlage
+
+- Alle vier Sensoren teilen sich **einen** Trigger-Pin und messen reihum, alle 50 ms ein Echo.
+- Beim Start wird eine **Grundlinie** (leere Türöffnung) gemessen – Durchgang dabei freihalten.
+- Alarm gibt es erst, wenn ein Sensor **zweimal hintereinander** einen um mehr als 15 cm kürzeren Abstand misst. Einzelne Ausreißer lösen nichts aus.
+
+---
+
+## 🔌 Verkabelung
+
+<div align="center">
+<img src="Alarmanlage%20Schaltplan.png" alt="Schaltplan" width="85%"><br>
+<i>Schaltplan (Cirkit Designer)</i>
+</div>
+
+### Pinbelegung Hauptknoten (NodeMCU)
+
+| NodeMCU | GPIO | Verbunden mit |
+|:---:|:---:|---|
+| `D1` | 5 | I²C **SDA** → beide PCF8574 |
+| `D2` | 4 | I²C **SCL** → beide PCF8574 |
+| `D8` | 15 | **TRIG** aller 4 HC-SR04 |
+| `D5` | 14 | ECHO Sensor 1 (über Spannungsteiler) |
+| `D6` | 12 | ECHO Sensor 2 (über Spannungsteiler) |
+| `D7` | 13 | ECHO Sensor 3 (über Spannungsteiler) |
+| `D0` | 16 | ECHO Sensor 4 (über Spannungsteiler) |
+| `RX` | 3 | Buzzer `S` |
+| `D4` | 2 | TX → ESP32-CAM GPIO13 |
+| `D3` | 0 | RX ← ESP32-CAM GPIO14 |
+| `3V3` | – | PCF8574 ×2, Buzzer `+` |
+| `VIN` | – | VCC der HC-SR04 (5 V) |
+
+### I²C-Expander
+
+| Expander | Adresse | Aufgabe |
+|:---:|:---:|---|
+| #1 | `0x20` | 4×4-Tastenfeld (P0–P3 Zeilen, P4–P7 Spalten) |
+| #2 | `0x21` | Innentaster an P1 |
+
+> Je nach Modul-Bauform sind es `0x27` / `0x26`. Maßgeblich ist die Ausgabe
+> beim Start unter „Gefundene I2C-Geräte".
+
+### Spannungsteiler für die Echo-Leitungen (×4)
+
+Die HC-SR04 geben auf Echo **5 V** aus, der ESP8266 verträgt nur **3,3 V**.
+
+```
+HC-SR04 ECHO ──[ 1 kΩ ]──┬── NodeMCU (D5 / D6 / D7 / D0)
+                         │
+                      [ 2 kΩ ]
+                         │
+                        GND
+```
+
+### Kameraknoten (ESP32-CAM)
+
+| ESP32-CAM | Verbunden mit |
+|:---:|---|
+| `GPIO15` | Klingelknopf (gegen GND) |
+| `GPIO13` (RX) | ← NodeMCU `D4` |
+| `GPIO14` (TX) | → NodeMCU `D3` |
+| `GND` | gemeinsame Masse |
+| `5V` | 5 V-Versorgung |
+
+> ⚠️ **Wichtig**
+> - **Alle GND miteinander verbinden**, auch die der beiden Boards.
+> - **PCF8574 an 3,3 V, nicht an 5 V!** Sonst liegen 5 V auf dem I²C-Bus und der ESP stirbt.
+> - Vor jedem Upload auf den ESP8266 das Buzzer-Kabel von `RX` abziehen.
+> - Vor jeder Änderung an der Verkabelung **USB abziehen**.
+
+Die komplette Kabel-für-Kabel-Anleitung steht in
+[`neu/steckanleitung( neu.md`](neu/steckanleitung(%20neu.md).
+
+---
+
+## 🧰 Teileliste
+
+| Teil | Anzahl | Zweck |
+|---|:---:|---|
+| ESP8266MOD (NodeMCU) | 1 | Hauptknoten |
+| ESP32-CAM (AI-Thinker, Micro-USB) | 1 | Kameraknoten |
+| PCF8574-Portexpander | 2 | Tastenfeld und Innentaster |
+| HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
+| 4×4-Matrix-Tastenfeld | 1 | PIN-Eingabe |
+| Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
+| Taster 4-polig | 2 | Innentaster, Klingelknopf |
+| Widerstand 1 kΩ / 2 kΩ | je 4 | Spannungsteiler Echo |
+| Breadboard, Jumperkabel | – | Aufbau |
+| USB-Kabel (mit Datenleitungen) | 2 | Strom und Programmierung |
+
+---
+
+## 🚀 Inbetriebnahme
+
+1. **Boardpakete** für ESP8266 und ESP32 in der Arduino IDE installieren.
+2. **Bibliotheken**: `Keypad` (Stanley/Brevig) und `Keypad_I2C` (Joe Young).
+3. Hardware **schrittweise** aufbauen und nach jedem Abschnitt testen:
+   I²C-Scanner → Tastenfeld → Sensoren → Kameraknoten.
+4. Sketches flashen:
+
+| Knoten | Sketch | Board in der IDE |
+|---|---|---|
+| Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
+| Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
+
+5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` und `FESTE_IP` eintragen.
+6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
+
+Details, Fehlersuche und Stromversorgung: [`neu/projektdokumentation.md`](neu/projektdokumentation.md).
+
+---
+
+## 🌐 Web-Dashboard
+
+Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
+**`http://alarmanlage.local`**.
+
+| Adresse | Zweck |
+|---|---|
+| `/` | Bedienseite |
+| `/capture` | einzelnes JPEG |
+| `/status` | Zustand und Klingel als JSON |
+| `/freigeben?pw=…` | Freigabe auslösen |
+
+Das Bild kommt nicht als Videostream, sondern die Seite holt sich alle 700 ms
+ein frisches Einzelbild. Das blockiert keine Verbindung, und die
+Zustandsabfrage (alle 1,5 s) bleibt zuverlässig.
+
+---
+
+## ⚙️ Einstellungen
+
+Die wichtigsten Werte im Sketch des Hauptknotens:
+
+| Einstellung | Standard | Bedeutung |
+|---|:---:|---|
+| `PIN_CODE` | `1234` | die PIN |
+| `SCHWELLE_CM` | 15 | wie stark der Abstand fallen muss |
+| `TREFFER_NOETIG` | 2 | Messungen in Folge bis zum Alarm |
+| `FREIGABE_MS` | 5 s | Mindestdauer der Freigabe |
+| `FREI_RUHE_MS` | 2 s | Durchgang so lange frei, bis wieder scharf |
+| `FREIGABE_MAX_MS` | 20 s | spätestens dann wieder scharf |
+| `ALARM_MS` | 15 s | Alarmdauer |
+| `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
+| `SPERRE_MS` | 60 s | Sperrdauer |
+
+---
+
+## ⚠️ Grenzen
+
+Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
+
+- Das Dashboard läuft über **HTTP**. **Nicht per Portweiterleitung ins Internet freigeben** – für Zugriff von unterwegs WireGuard oder Tailscale nutzen.
+- PIN und Dashboard-Passwort stehen im Klartext im Code.
+- Der Buzzer ist ein Signalgeber, keine Sirene.
+- Bei Stromausfall ist die Anlage aus.
+- Ultraschall reagiert auf Temperatur; die Grundlinie kann driften.
+- Es wird nichts aufgezeichnet.
+
+Ideen für Ausbaustufen (Sabotageschutz, Sirene per Relais, Bilder auf SD,
+Türkontakt, Ereignis-Log) stehen in der
+[Projektdokumentation](neu/projektdokumentation.md#11-ausbaustufen).
+
+---
+
+## 📁 Projektstruktur
+
+```
+Alarmanlage/
+├── README.md                    ← diese Datei
+├── Alarmanlage Schaltplan.png   Schaltplan
+├── docs/
+│   ├── bilder/                  Renderings der 3D-Modelle
+│   ├── modelle/                 STL-Dateien (in GitHub drehbar)
+│   └── modelle_erzeugen.py      Generator für Modelle und Bilder
+├── neu/                         ✅ aktueller Stand
+│   ├── alarmanlage_hauptknoten/ Sketch ESP8266
+│   ├── kameraknoten/            Sketch ESP32-CAM
+│   ├── anleitung.md             Kurzfassung Verkabelung
+│   ├── steckanleitung( neu.md   Kabel für Kabel
+│   └── projektdokumentation.md  ausführliche Doku
+├── CameraWebServerScript/       Espressif-Beispiel, nur zum Kameratest
+├── Mats,Nico/                   alte Variante (2× ESP8266, ESP-NOW)
+├── Claude outputs/              Blockschaltbild, Verkabelungsliste
+└── archiv/                      ältere Stände, nicht mehr verwenden
+```
+
+---
+
+<div align="center">
+
+Ausbildung · Lernfeld 7 · Projekt Alarmanlage
+
+</div>
