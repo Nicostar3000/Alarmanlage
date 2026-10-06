@@ -7,6 +7,7 @@
     - Live-Bild im Browser; Aufloesung und Kompression im Dashboard einstellbar
     - Klingelknopf: Ding-Dong am Hauptknoten, Meldung im Dashboard, Push
     - Freischalten bzw. Alarm ausschalten aus der Ferne ueber das Dashboard
+    - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer, Test-Push
     - Ereignisliste (Klingel, Alarm, Freigabe, Verbindung)
     - Push-Meldungen mit Foto ueber ntfy und/oder Telegram
 
@@ -20,10 +21,18 @@
     GND beider Boards verbinden - an der Kamera NUR den GND neben 5V
 
   Protokoll (Textzeilen, 9600 Baud):
-    CAM -> ESP8266 : FREI        Freigabe aus dem Dashboard
-                     KLINGEL     Klingelknopf wurde gedrueckt
-                     IP:x.x.x.x  Adresse des Dashboards, alle 10 s
-    ESP8266 -> CAM : Z:0/1/2     Zustand SCHARF/FREI/ALARM
+    CAM -> ESP8266 : FREI                   Freigabe aus dem Dashboard
+                     KLINGEL                Klingelknopf wurde gedrueckt
+                     IP:x.x.x.x             Adresse des Dashboards, alle 10 s
+                     EINST?                 bitte Zeiten melden
+                     ZEITEN:min,max,alarm   neue Zeiten in Sekunden
+                     PIN:xxxx               neue PIN fuers Tastenfeld
+    ESP8266 -> CAM : Z:0/1/2                Zustand SCHARF/FREI/ALARM
+                     E:min,max,alarm        geltende Zeiten
+                     PIN:OK / PIN:FEHLER    Antwort auf PIN:xxxx
+
+  Die PIN kennt nur der Hauptknoten. Das Dashboard kann sie setzen, aber
+  nicht auslesen.
 
   Board in der IDE: "AI Thinker ESP32-CAM"
   Partition Scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
@@ -115,6 +124,14 @@ unsigned long letzteZustandsMeldung = 0;
 char          linkPuffer[33];
 uint8_t       linkLaenge            = 0;
 
+// Zeiten der Anlage, wie sie der Hauptknoten meldet (E:...)
+bool     anlageZeitenBekannt = false;
+uint16_t anlageFreigabeS     = 0;
+uint16_t anlageFreigabeMaxS  = 0;
+uint16_t anlageAlarmS        = 0;
+uint8_t  anlageZeitenStand   = 0;   // zaehlt bei jeder E:-Zeile hoch - so merkt das Dashboard die Antwort
+int8_t   pinAntwort          = 0;   // 1 = PIN:OK, -1 = PIN:FEHLER, 0 = noch keine
+
 // Klingel
 bool          klingelAktiv = false;
 unsigned long klingelZeit  = 0;
@@ -156,8 +173,14 @@ uint8_t  ereignisSchreib = 0;   // hier kommt das naechste hin
 // Push-Meldungen laufen in einem eigenen Task: Eine verschluesselte
 // Verbindung aufzubauen und ein Foto hochzuladen dauert ein paar Sekunden,
 // und so lange sollen Klingel, Dashboard und Verbindung nicht stehen.
-enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG };
+enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG, PUSH_TEST };
 QueueHandle_t pushWarteschlange = NULL;
+
+// Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop(). Die
+// Ereignisliste wird nur aus loop() heraus beschrieben.
+// Je Dienst: -1 = nicht eingerichtet, 0 = Fehler, 1 = gesendet
+struct PushErgebnis { uint8_t art; int8_t ntfy; int8_t telegram; };
+QueueHandle_t pushErgebnisse = NULL;
 
 // ---------- Hilfsfunktionen ----------
 bool zeitBekannt() {
@@ -355,8 +378,15 @@ void pushAufgabe(void *parameter) {
   uint8_t art;
   for (;;) {
     if (xQueueReceive(pushWarteschlange, &art, portMAX_DELAY) != pdTRUE) continue;
+
+    PushErgebnis ergebnis;
+    ergebnis.art      = art;
+    ergebnis.ntfy     = NTFY_THEMA[0] ? 0 : -1;
+    ergebnis.telegram = (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? 0 : -1;
+
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Push: kein WLAN - Meldung verworfen");
+      xQueueSend(pushErgebnisse, &ergebnis, 0);
       continue;
     }
 
@@ -373,6 +403,10 @@ void pushAufgabe(void *parameter) {
       case PUSH_ALARM:
         titel = "ALARM"; text = "Die Alarmanlage hat ausgelöst.";
         tags = "rotating_light"; prio = 5; mitFoto = true;
+        break;
+      case PUSH_TEST:
+        titel = "Test"; text = "Push-Meldungen der Alarmanlage funktionieren.";
+        tags = "white_check_mark"; prio = 3; mitFoto = true;
         break;
       default:
         titel = "Alarmanlage nicht erreichbar"; text = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
@@ -405,15 +439,35 @@ void pushAufgabe(void *parameter) {
       }
     }
 
-    if (NTFY_THEMA[0]) {
-      bool ok = ntfySenden(titel, zeile, tags, prio, bild, bildLaenge);
-      Serial.printf("Push ntfy: %s\n", ok ? "gesendet" : "FEHLER");
+    if (ergebnis.ntfy >= 0) {
+      ergebnis.ntfy = ntfySenden(titel, zeile, tags, prio, bild, bildLaenge) ? 1 : 0;
+      Serial.printf("Push ntfy: %s\n", ergebnis.ntfy ? "gesendet" : "FEHLER");
     }
-    if (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) {
-      bool ok = telegramSenden(titel, zeile, bild, bildLaenge);
-      Serial.printf("Push Telegram: %s\n", ok ? "gesendet" : "FEHLER");
+    if (ergebnis.telegram >= 0) {
+      ergebnis.telegram = telegramSenden(titel, zeile, bild, bildLaenge) ? 1 : 0;
+      Serial.printf("Push Telegram: %s\n", ergebnis.telegram ? "gesendet" : "FEHLER");
     }
     free(bild);
+    xQueueSend(pushErgebnisse, &ergebnis, 0);
+  }
+}
+
+// In loop(): Ergebnisse aus dem Push-Task in die Ereignisliste. Normale
+// Meldungen nur bei einem Fehler, den Test-Push immer.
+void pushErgebnisseAuswerten() {
+  if (!pushErgebnisse) return;
+  PushErgebnis e;
+  while (xQueueReceive(pushErgebnisse, &e, 0) == pdTRUE) {
+    bool fehler = (e.ntfy == 0 || e.telegram == 0);
+    if (e.art != PUSH_TEST && !fehler) continue;
+
+    char text[48];
+    snprintf(text, sizeof(text), "%s: %s%s%s",
+             e.art == PUSH_TEST ? "Test-Push" : "Push",
+             e.ntfy < 0 ? "" : (e.ntfy ? "ntfy ok" : "ntfy FEHLER"),
+             (e.ntfy >= 0 && e.telegram >= 0) ? ", " : "",
+             e.telegram < 0 ? "" : (e.telegram ? "Telegram ok" : "Telegram FEHLER"));
+    ereignisMerken(text);
   }
 }
 
@@ -441,17 +495,34 @@ void zustandUebernehmen(uint8_t neu) {
   letzteZustandsMeldung = millis();
 }
 
+void linkZeileAuswerten(const char *zeile) {
+  // Nur "Z:0" bis "Z:2" annehmen. Stoerungen auf der Leitung duerfen weder
+  // einen falschen Zustand anzeigen noch als Lebenszeichen gelten.
+  if (strlen(zeile) == 3 && zeile[0] == 'Z' && zeile[1] == ':' &&
+      zeile[2] >= '0' && zeile[2] <= '2') {
+    zustandUebernehmen(zeile[2] - '0');
+    return;
+  }
+  unsigned int mind, hoechst, alarm;
+  if (sscanf(zeile, "E:%u,%u,%u", &mind, &hoechst, &alarm) == 3) {
+    anlageFreigabeS     = mind;
+    anlageFreigabeMaxS  = hoechst;
+    anlageAlarmS        = alarm;
+    anlageZeitenBekannt = true;
+    anlageZeitenStand++;
+  } else if (strcmp(zeile, "PIN:OK") == 0) {
+    pinAntwort = 1;
+  } else if (strcmp(zeile, "PIN:FEHLER") == 0) {
+    pinAntwort = -1;
+  }
+}
+
 void linkBedienen() {
   while (hauptLink.available()) {
     char c = hauptLink.read();
     if (c == '\n') {
       linkPuffer[linkLaenge] = '\0';
-      // Nur "Z:0" bis "Z:2" annehmen. Stoerungen auf der Leitung duerfen
-      // weder einen falschen Zustand anzeigen noch als Lebenszeichen gelten.
-      if (linkLaenge == 3 && linkPuffer[0] == 'Z' && linkPuffer[1] == ':' &&
-          linkPuffer[2] >= '0' && linkPuffer[2] <= '2') {
-        zustandUebernehmen(linkPuffer[2] - '0');
-      }
+      if (linkLaenge > 0) linkZeileAuswerten(linkPuffer);
       linkLaenge = 0;
     } else if (c != '\r' && linkLaenge < sizeof(linkPuffer) - 1) {
       linkPuffer[linkLaenge++] = c;
@@ -468,9 +539,12 @@ void verbindungUeberwachen() {
     ereignisMerken("Keine Verbindung zum Hauptknoten");
     pushAusloesen(PUSH_VERBINDUNG);
     verlustGemeldet = true;
-  } else if (!warVerbunden && verbunden && verlustGemeldet) {
-    ereignisMerken("Hauptknoten wieder erreichbar");
-    verlustGemeldet = false;
+  } else if (!warVerbunden && verbunden) {
+    hauptLink.println("EINST?");   // Zeiten fuers Dashboard abfragen
+    if (verlustGemeldet) {
+      ereignisMerken("Hauptknoten wieder erreichbar");
+      verlustGemeldet = false;
+    }
   }
   warVerbunden = verbunden;
 }
@@ -635,6 +709,13 @@ summary{cursor:pointer;font-weight:600;font-size:15px}
 label{display:block;margin-top:12px;font-size:14px;color:var(--leise)}
 label select,label input[type=range]{display:block;width:100%;margin-top:6px}
 label.haken{display:flex;align-items:center;gap:8px;color:var(--text)}
+h3{font-size:14px;font-weight:600;margin:18px 0 4px}
+.zahlen{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.zahlen.zwei{grid-template-columns:repeat(2,1fr)}
+.zahlen label{margin-top:4px}
+label input[type=password],label input[type=number]{display:block;width:100%;margin-top:6px}
+details button{width:100%;margin-top:10px}
+.warnung{color:#ffb340}
 </style></head><body><main>
 <header><h1>Alarmanlage</h1><span id="status" class="status weg">...</span></header>
 <div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke">...</span></div>
@@ -652,6 +733,29 @@ label.haken{display:flex;align-items:center;gap:8px;color:var(--text)}
   <label>Kompression: <span id="qwert"></span><input id="qual" type="range" min="10" max="40"></label>
   <div class="hinweis">Kleinere Aufl&ouml;sung und mehr Kompression = fl&uuml;ssigeres Bild.</div>
   <label class="haken"><input id="dreh" type="checkbox"> Bild um 180&deg; drehen</label>
+</details></div>
+<div class="karte"><details id="anlage"><summary>Anlage einstellen</summary>
+  <div class="hinweis warnung" id="anlageHinweis"></div>
+  <label>Dashboard-Passwort<input id="pw2" type="password" autocomplete="current-password"></label>
+  <h3>Freigabe und Alarm</h3>
+  <div class="hinweis">Mindestens so lange l&ouml;st nach einer Freigabe nichts aus. Danach wird scharf, sobald der Durchgang 2 s frei ist &ndash; sp&auml;testens nach der H&ouml;chstdauer.</div>
+  <div class="zahlen">
+    <label>mindestens (s)<input id="mind" type="number" min="1" max="120"></label>
+    <label>h&ouml;chstens (s)<input id="hoechst" type="number" min="5" max="600"></label>
+    <label>Alarm (s)<input id="alarmd" type="number" min="5" max="600"></label>
+  </div>
+  <button type="button" id="zeitenKnopf">Zeiten speichern</button>
+  <h3>PIN am Tastenfeld</h3>
+  <div class="hinweis">4 bis 8 Zeichen aus 0&ndash;9 und A&ndash;D. Die alte PIN wird hier nie angezeigt.</div>
+  <div class="zahlen zwei">
+    <label>neue PIN<input id="pin1" type="password" autocomplete="new-password" maxlength="8"></label>
+    <label>wiederholen<input id="pin2" type="password" autocomplete="new-password" maxlength="8"></label>
+  </div>
+  <button type="button" id="pinKnopf">PIN &auml;ndern</button>
+  <h3>Push-Meldungen</h3>
+  <div class="hinweis" id="pushinfo"></div>
+  <button type="button" id="pushKnopf">Test-Push senden</button>
+  <div class="hinweis" id="meldung2"></div>
 </details></div>
 </main>
 <script>
@@ -728,6 +832,38 @@ $('aufl').onchange=kameraSenden;
 $('qual').onchange=kameraSenden;
 $('dreh').onchange=kameraSenden;
 $('qual').oninput=()=>{$('qwert').textContent=$('qual').value;};
+
+// Anlage einstellen - alles hier braucht das Dashboard-Passwort
+function anlageZeigen(a){
+  let h=a.bekannt?'':'Zeiten unbekannt - keine Verbindung zum Hauptknoten. ';
+  if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - im Sketch bei DASHBOARD_PW ändern!';
+  $('anlageHinweis').textContent=h;
+  if(a.bekannt){$('mind').value=a.mind;$('hoechst').value=a.hoechst;$('alarmd').value=a.alarm;}
+  $('pushinfo').textContent='ntfy: '+(a.ntfy?'eingerichtet':'aus')+' · Telegram: '+(a.telegram?'eingerichtet':'aus');
+}
+function anlageLaden(){fetch('/einstellungen').then(r=>r.json()).then(anlageZeigen).catch(()=>{});}
+$('anlage').addEventListener('toggle',()=>{if($('anlage').open)anlageLaden();});
+function einstellen(pfad,daten){
+  const m=$('meldung2');
+  daten.pw=$('pw2').value;
+  m.textContent='...';
+  return fetch(pfad,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams(daten).toString()})
+  .then(r=>r.text().then(t=>{m.textContent=t;status();return r.ok;}))
+  .catch(()=>{m.textContent='Dashboard nicht erreichbar';return false;});
+}
+$('zeitenKnopf').onclick=()=>{
+  const mind=+$('mind').value,hoechst=+$('hoechst').value;
+  if(hoechst<mind){$('meldung2').textContent='Die Höchstdauer muss mindestens so lang sein wie die Mindestdauer.';return;}
+  einstellen('/zeiten',{mind:mind,hoechst:hoechst,alarm:+$('alarmd').value}).then(anlageLaden);
+};
+$('pinKnopf').onclick=()=>{
+  const p=$('pin1').value.toUpperCase();
+  if(p!==$('pin2').value.toUpperCase()){$('meldung2').textContent='Die beiden PINs sind verschieden.';return;}
+  if(!/^[0-9A-D]{4,8}$/.test(p)){$('meldung2').textContent='PIN: 4 bis 8 Zeichen, nur 0-9 und A-D.';return;}
+  einstellen('/pin',{pin:p}).then(ok=>{if(ok){$('pin1').value='';$('pin2').value='';}});
+};
+$('pushKnopf').onclick=()=>einstellen('/pushtest',{});
 </script></body></html>
 )HTML";
 
@@ -767,15 +903,15 @@ void handleStatus() {
   server.send(200, "application/json", json);
 }
 
-// Wie am Tastenfeld: Nach PW_MAX_FEHLVERSUCHE falschen Passwoertern ist das
-// Freischalten PW_SPERRE_MS lang gesperrt. Ohne Sperre liesse sich das
-// Passwort aus dem WLAN heraus beliebig schnell durchprobieren.
-// Das Passwort kommt per POST, damit es nicht in der Adresszeile und im
-// Browserverlauf landet.
-void handleFreigeben() {
+// Prueft das Passwort aus dem Formular (Feld "pw"). Wie am Tastenfeld: Nach
+// PW_MAX_FEHLVERSUCHE falschen Passwoertern ist alles, was ein Passwort
+// braucht, PW_SPERRE_MS lang gesperrt - sonst liesse es sich aus dem WLAN
+// heraus beliebig schnell durchprobieren. Bei false ist die Antwort an den
+// Browser schon gesendet.
+bool passwortPruefen() {
   if (pwGesperrt && millis() - pwGesperrtSeit < PW_SPERRE_MS) {
     server.send(429, "text/plain", "Zu viele Fehlversuche - bitte spaeter erneut");
-    return;
+    return false;
   }
   pwGesperrt = false;
 
@@ -785,12 +921,19 @@ void handleFreigeben() {
       pwGesperrt     = true;
       pwGesperrtSeit = millis();
       pwFehlversuche = 0;
-      ereignisMerken("Freischalten im Dashboard gesperrt");
+      ereignisMerken("Dashboard-Passwort 60 s gesperrt");
     }
     server.send(403, "text/plain", "Passwort falsch");
-    return;
+    return false;
   }
   pwFehlversuche = 0;
+  return true;
+}
+
+// Das Passwort kommt per POST, damit es nicht in der Adresszeile und im
+// Browserverlauf landet.
+void handleFreigeben() {
+  if (!passwortPruefen()) return;
 
   // Waehrend ALARM schaltet der Hauptknoten nur den Alarm aus, sonst gibt er frei
   bool alarm = hauptknotenVerbunden() && anlagenZustand == 2;
@@ -821,6 +964,117 @@ void kameraJson() {
   }
   json += "]}";
   server.send(200, "application/json", json);
+}
+
+// ---------- Anlage einstellen ----------
+// PIN und Zeiten liegen im Hauptknoten. Das Dashboard schickt sie ueber die
+// serielle Verbindung hin und wartet kurz auf die Antwort - der Webserver
+// bearbeitet ohnehin eine Anfrage nach der anderen.
+const unsigned long ANTWORT_WARTEN_MS = 1500;
+
+bool pinGueltig(const char *p) {
+  uint8_t n = 0;
+  while (n < 9 && p[n]) {
+    char c = p[n];
+    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'D'))) return false;
+    n++;
+  }
+  return n >= 4 && n <= 8;
+}
+
+// GET: geltende Zeiten und welche Push-Dienste eingerichtet sind
+void handleEinstellungen() {
+  if (!anlageZeitenBekannt && hauptknotenVerbunden()) hauptLink.println("EINST?");
+  String json = String("{\"bekannt\":") + (anlageZeitenBekannt ? "true" : "false") +
+                ",\"mind\":" + String(anlageFreigabeS) +
+                ",\"hoechst\":" + String(anlageFreigabeMaxS) +
+                ",\"alarm\":" + String(anlageAlarmS) +
+                ",\"ntfy\":" + (NTFY_THEMA[0] ? "true" : "false") +
+                ",\"telegram\":" + ((TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? "true" : "false") +
+                ",\"standardPw\":" + (strcmp(DASHBOARD_PW, "geheim") == 0 ? "true" : "false") + "}";
+  server.send(200, "application/json", json);
+}
+
+// POST: Freigabe-Mindest-/Hoechstdauer und Alarmdauer in Sekunden
+void handleZeiten() {
+  if (!passwortPruefen()) return;
+  if (!hauptknotenVerbunden()) {
+    server.send(503, "text/plain", "Keine Verbindung zur Anlage");
+    return;
+  }
+
+  // Grob begrenzen, damit der Befehl kurz bleibt - die echten Grenzen setzt der Hauptknoten
+  long werte[3] = { server.arg("mind").toInt(), server.arg("hoechst").toInt(), server.arg("alarm").toInt() };
+  for (uint8_t i = 0; i < 3; i++) {
+    if (werte[i] < 0)    werte[i] = 0;
+    if (werte[i] > 9999) werte[i] = 9999;
+  }
+  char befehl[40];
+  snprintf(befehl, sizeof(befehl), "ZEITEN:%ld,%ld,%ld", werte[0], werte[1], werte[2]);
+  uint8_t standVorher = anlageZeitenStand;
+  hauptLink.println(befehl);
+
+  unsigned long start = millis();
+  while (anlageZeitenStand == standVorher && millis() - start < ANTWORT_WARTEN_MS) {
+    linkBedienen();
+    delay(5);
+  }
+  if (anlageZeitenStand == standVorher) {
+    server.send(504, "text/plain", "Keine Antwort vom Hauptknoten");
+    return;
+  }
+
+  // Der Hauptknoten haelt die Werte in Grenzen - zurueck kommen die, die gelten
+  char text[80];
+  snprintf(text, sizeof(text), "Gespeichert: Freigabe %u bis %u s, Alarm %u s",
+           anlageFreigabeS, anlageFreigabeMaxS, anlageAlarmS);
+  ereignisMerken("Freigabe- und Alarmzeiten geändert");
+  server.send(200, "text/plain", text);
+}
+
+// POST: neue PIN fuers Tastenfeld
+void handlePin() {
+  if (!passwortPruefen()) return;
+  if (!hauptknotenVerbunden()) {
+    server.send(503, "text/plain", "Keine Verbindung zur Anlage");
+    return;
+  }
+
+  String neu = server.arg("pin");
+  neu.toUpperCase();
+  if (!pinGueltig(neu.c_str())) {
+    server.send(400, "text/plain", "PIN: 4 bis 8 Zeichen, nur 0-9 und A-D");
+    return;
+  }
+
+  pinAntwort = 0;
+  hauptLink.print("PIN:");
+  hauptLink.println(neu);
+
+  unsigned long start = millis();
+  while (pinAntwort == 0 && millis() - start < ANTWORT_WARTEN_MS) {
+    linkBedienen();
+    delay(5);
+  }
+  if (pinAntwort == 1) {
+    ereignisMerken("PIN am Tastenfeld geändert");
+    server.send(200, "text/plain", "PIN geändert - gilt ab sofort");
+  } else if (pinAntwort == -1) {
+    server.send(400, "text/plain", "Der Hauptknoten hat die PIN abgelehnt");
+  } else {
+    server.send(504, "text/plain", "Keine Antwort vom Hauptknoten");
+  }
+}
+
+// POST: Test-Push an alle eingerichteten Dienste
+void handlePushTest() {
+  if (!passwortPruefen()) return;
+  if (!pushAktiv()) {
+    server.send(400, "text/plain", "Kein Push-Dienst eingerichtet - NTFY_THEMA bzw. TELEGRAM_TOKEN und TELEGRAM_CHAT im Sketch eintragen");
+    return;
+  }
+  pushAusloesen(PUSH_TEST);
+  server.send(200, "text/plain", "Test-Push wird gesendet - das Ergebnis steht gleich unter Ereignisse");
 }
 
 // GET: aktuelle Einstellungen. POST: aendern, anwenden, im Flash speichern.
@@ -873,12 +1127,17 @@ void setup() {
   server.on("/status", handleStatus);
   server.on("/freigeben", HTTP_POST, handleFreigeben);
   server.on("/kamera", handleKamera);
+  server.on("/einstellungen", HTTP_GET, handleEinstellungen);
+  server.on("/zeiten", HTTP_POST, handleZeiten);
+  server.on("/pin", HTTP_POST, handlePin);
+  server.on("/pushtest", HTTP_POST, handlePushTest);
   server.begin();
   streamStarten();
   Serial.println("Webserver laeuft");
 
   if (pushAktiv()) {
     pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
+    pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
     xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
     Serial.printf("Push aktiv:%s%s\n", NTFY_THEMA[0] ? " ntfy" : "",
                   (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? " Telegram" : "");
@@ -895,4 +1154,5 @@ void loop() {
   wlanBedienen();
   verbindungUeberwachen();
   klingelBedienen();
+  pushErgebnisseAuswerten();
 }
