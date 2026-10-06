@@ -652,6 +652,34 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 - **Kamera** (aufklappen) – Auflösung, Kompression und „Bild um 180°
   drehen“. Die Einstellungen gelten sofort und bleiben auch nach einem
   Neustart erhalten.
+- **Anlage einstellen** (aufklappen) – braucht das Dashboard-Passwort, siehe
+  unten.
+
+### Anlage einstellen
+
+Hier lässt sich ändern, was sonst im Sketch des Hauptknotens stünde:
+
+- **Freigabe und Alarm** – Mindest- und Höchstdauer der Freigabe sowie die
+  Alarmdauer, in Sekunden. Der Hauptknoten hält die Werte in sinnvollen
+  Grenzen (Mindestdauer 1–120 s, Höchstdauer bis 600 s und nie kürzer als die
+  Mindestdauer, Alarm 5–600 s) und meldet zurück, was jetzt gilt.
+- **PIN am Tastenfeld** – zweimal eingeben, 4 bis 8 Zeichen aus 0–9 und A–D.
+  Die alte PIN zeigt das Dashboard nie an; sie liegt nur im Hauptknoten.
+- **Test-Push senden** – schickt eine Probemeldung mit Foto an alle
+  eingerichteten Dienste. Ob sie angekommen ist, steht wenige Sekunden später
+  unter „Ereignisse“, z. B. `Test-Push: ntfy ok, Telegram FEHLER`.
+
+Alles hier braucht das Dashboard-Passwort und zählt zur selben Sperre wie
+das Freischalten. Steht `DASHBOARD_PW` noch auf `geheim`, warnt die Seite.
+
+PIN und Zeiten speichert der Hauptknoten in seinem Flash, sie überleben also
+einen Neustart. Die Werte im Sketch (`PIN_START`, `FREIGABE_S` …) sind nur
+noch die Startwerte.
+
+**PIN vergessen?** Den Innentaster gedrückt halten und den Hauptknoten
+einschalten (oder Reset drücken). Dann gelten wieder die Startwerte aus dem
+Sketch, zur Bestätigung kommt der dreistufige Ton. Wer an den Innentaster
+kommt, ist ohnehin schon drin.
 
 ### Flüssiges Bild
 
@@ -685,6 +713,10 @@ Das ist langsamer, aber er sieht etwas.
 | `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
+| `/einstellungen` | geltende Zeiten und eingerichtete Push-Dienste (GET) |
+| `/zeiten` | Freigabe- und Alarmzeiten ändern (POST: `pw`, `mind`, `hoechst`, `alarm`) |
+| `/pin` | PIN am Tastenfeld ändern (POST: `pw`, `pin`) |
+| `/pushtest` | Test-Push senden (POST: `pw`) |
 
 Das Passwort geht per POST und landet so nicht in der Adresszeile oder im
 Browserverlauf.
@@ -720,9 +752,11 @@ schnelles „Es klingelt“ der schlechteste Weg.
 3. Dem neuen Bot einmal irgendeine Nachricht schicken. Vorher darf er dir
    nicht schreiben.
 
-Flashen, dann steht im Monitor `Push aktiv: ntfy Telegram`. Klingelknopf
-drücken → im Monitor `Push ntfy: gesendet` bzw. `Push Telegram: gesendet`,
-ein paar Sekunden später ist die Meldung auf dem Handy.
+Flashen, dann steht im Monitor `Push aktiv: ntfy Telegram`. Zum Prüfen im
+Dashboard unter „Anlage einstellen“ auf **Test-Push senden** drücken – ein
+paar Sekunden später ist die Meldung auf dem Handy, und unter „Ereignisse“
+steht, ob jeder Dienst sie angenommen hat. Schlägt eine echte Meldung fehl,
+steht das ebenfalls dort.
 
 Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
 nur die Meldungen kommen nicht an.
@@ -737,15 +771,18 @@ nur die Meldungen kommen nicht an.
 
 ### Hauptknoten
 
+Die ersten vier sind nur Startwerte – im Dashboard unter „Anlage
+einstellen“ geändert, gilt der dort gespeicherte Wert (siehe Abschnitt 7).
+
 | Einstellung | Bedeutung |
 |---|---|
-| `PIN_CODE` | deine PIN, Standard `1234` |
+| `PIN_START` | Start-PIN, Standard `1234` |
+| `FREIGABE_S` | Start-Mindestdauer der Freigabe, Standard 5 s |
+| `FREIGABE_MAX_S` | Start-Höchstdauer der Freigabe, Standard 20 s |
+| `ALARM_S` | Start-Alarmdauer, Standard 15 s |
 | `SCHWELLE_CM` | wie stark der Abstand fallen muss, Standard 15 |
 | `TREFFER_NOETIG` | wie viele Messungen in Folge kürzer sein müssen, Standard 2 |
-| `FREIGABE_MS` | Mindestdauer der Freigabe, Standard 5 s |
-| `FREI_RUHE_MS` | wie lange der Durchgang danach frei sein muss, bis wieder scharf, Standard 2 s |
-| `FREIGABE_MAX_MS` | spätestens dann wird wieder scharf, Standard 20 s |
-| `ALARM_MS` | wie lange der Alarm läuft, Standard 15 s |
+| `FREI_RUHE_MS` | wie lange der Durchgang nach der Mindestdauer frei sein muss, bis wieder scharf, Standard 2 s |
 | `KLINGEL_DING_HZ` / `KLINGEL_DONG_HZ` | Tonhöhen des Ding-Dong, Standard 659 und 523 Hz; 0 = ohne Tonhöhe |
 | `FREI_TICK_MS` / `FREI_TICK_PAUSE_MS` | Freizeichen: Länge eines Ticks und Pause dazwischen, Standard 30 ms und 1 s; `FREI_TICK_MS = 0` schaltet es ab |
 | `BUZZER_LEISE_PWM` | Lautstärke des Ticks (1–1023), Standard 80 |
@@ -796,6 +833,9 @@ Code.
 | `Brownout detector was triggered` | Spannung bricht ein – anderes Kabel, anderer Port, Elko am Board |
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |
 | Dashboard zeigt „Keine Verbindung zur Anlage“ | Hauptknoten aus, Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
+| PIN vergessen | Innentaster gedrückt halten und Hauptknoten einschalten – PIN und Zeiten sind wieder die Startwerte aus dem Sketch |
+| PIN im Sketch geändert, gilt aber nicht | Im Flash steht eine im Dashboard gesetzte PIN. Im Dashboard ändern oder wie bei „PIN vergessen“ zurücksetzen |
+| „Keine Antwort vom Hauptknoten“ beim Speichern | Der Befehl kommt nicht an: Kabel GPIO14 → D3 prüfen (diese Richtung braucht sonst nur die Freigabe aus dem Dashboard), oder auf dem ESP8266 läuft noch ein alter Sketch-Stand |
 | Beim Kompilieren: `streamStarten` nicht gefunden | `stream.cpp` fehlt im Ordner `kameraknoten` |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser streamt schon, oder Port 81 wird im Netz blockiert |
 | Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |

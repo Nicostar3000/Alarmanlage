@@ -17,12 +17,17 @@
              3 s (STOERUNG_MS) lang kein Echo - abgedeckt, abgesteckt -,
              gibt es ebenfalls Alarm, einmal pro Stoerung. Sensoren, die
              schon beim Start kein Echo hatten, werden nicht ueberwacht.
-    FREI   - Durchgang freigegeben. Loest mindestens 5 s (FREIGABE_MS) lang
-             NIE aus, egal was die Sensoren sehen. Danach wird scharf
-             geschaltet, sobald der Durchgang 2 s (FREI_RUHE_MS) am Stueck
-             leer ist - spaetestens aber nach 20 s (FREIGABE_MAX_MS).
+    FREI   - Durchgang freigegeben. Loest mindestens 5 s (Freigabe-
+             Mindestdauer) lang NIE aus, egal was die Sensoren sehen. Danach
+             wird scharf geschaltet, sobald der Durchgang 2 s (FREI_RUHE_MS)
+             am Stueck leer ist - spaetestens aber nach 20 s (Hoechstdauer).
              Waehrend der Freigabe tickt der Buzzer leise.
-    ALARM  - schnelles Piepen, laeuft nach 15 s (ALARM_MS) aus
+    ALARM  - schnelles Piepen, laeuft nach 15 s (Alarmdauer) aus
+
+  PIN, Freigabe-Mindest- und -Hoechstdauer und Alarmdauer lassen sich im
+  Dashboard aendern und stehen dann im Flash. Die Werte unten im Sketch sind
+  nur die Startwerte. Innentaster beim Einschalten gedrueckt halten setzt
+  alles auf diese Startwerte zurueck - etwa wenn die PIN vergessen ist.
 
   Freigabe (PIN + #, Innentaster oder Dashboard):
     aus SCHARF -> FREI
@@ -45,9 +50,15 @@
 
   Protokoll (Textzeilen, 9600 Baud):
     ESP8266 -> CAM : Z:0 / Z:1 / Z:2   Zustand, alle 2 s und bei jeder Aenderung
+                     E:min,max,alarm   Freigabe- und Alarmzeiten in Sekunden
+                     PIN:OK            neue PIN gespeichert
+                     PIN:FEHLER        neue PIN abgelehnt
     CAM -> ESP8266 : FREI              Freigabe aus dem Dashboard
                      KLINGEL           Klingelknopf wurde gedrueckt
                      IP:x.x.x.x        Adresse des Dashboards
+                     EINST?            bitte Zeiten melden (Antwort E:...)
+                     ZEITEN:min,max,alarm   neue Zeiten (Antwort E:...)
+                     PIN:xxxx          neue PIN, 4-8 Zeichen aus 0-9 und A-D
 
   Benoetigte Bibliotheken (Bibliotheksverwalter):
     - Keypad      (Mark Stanley, Alexander Brevig)
@@ -71,9 +82,15 @@
 #include <Keypad_I2C.h>
 #include <Keypad.h>
 #include <SoftwareSerial.h>
+#include <EEPROM.h>
 
 // ---------- Anpassen ----------
-const char PIN_CODE[] = "1234";                    // deine PIN
+// Startwerte. Im Dashboard geaenderte Werte stehen im Flash und gelten dann
+// stattdessen - siehe oben.
+const char     PIN_START[]    = "1234";   // PIN, 4-8 Zeichen aus 0-9 und A-D
+const uint16_t FREIGABE_S     = 5;        // FREI haelt MINDESTENS so lange, egal ob sich was bewegt
+const uint16_t FREIGABE_MAX_S = 20;       // spaetestens danach wird scharf geschaltet, auch wenn noch belegt
+const uint16_t ALARM_S        = 15;       // so lange laeuft ein Alarm ohne Freigabe
 
 // Erkennung
 const int           SCHWELLE_CM        = 15;     // so viel naeher als die Grundlinie = belegt
@@ -81,10 +98,7 @@ const uint8_t       TREFFER_NOETIG     = 2;      // so viele Messungen in Folge 
 const unsigned long STOERUNG_MS        = 3000;   // so lange kein Echo = Sensor abgedeckt oder abgesteckt -> Alarm
 
 // Zeiten
-const unsigned long FREIGABE_MS        = 5000;   // FREI haelt MINDESTENS so lange, egal ob sich was bewegt
-const unsigned long FREI_RUHE_MS       = 2000;   // danach scharf, sobald der Durchgang so lange am Stueck leer ist
-const unsigned long FREIGABE_MAX_MS    = 20000;  // spaetestens danach wird scharf geschaltet, auch wenn noch belegt
-const unsigned long ALARM_MS           = 15000;  // Alarm laeuft nach 15 s aus
+const unsigned long FREI_RUHE_MS       = 2000;   // nach der Mindestdauer scharf, sobald der Durchgang so lange am Stueck leer ist
 const unsigned long EINGABE_TIMEOUT_MS = 5000;   // angefangene PIN verfaellt
 const uint8_t       MAX_FEHLVERSUCHE   = 5;
 const unsigned long SPERRE_MS          = 60000;  // Sperre nach zu vielen Fehlversuchen
@@ -148,6 +162,22 @@ unsigned long zustandSeit    = 0;
 unsigned long letzteBelegung = 0;      // wann der Durchgang zuletzt belegt war
 bool          wartenBisFrei  = false;  // nach "Alarm aus": erst wieder ausloesen, wenn der Durchgang frei war
 
+// Einstellungen, die das Dashboard aendern kann. Gelten ab sofort und
+// stehen im Flash (EEPROM-Bereich), damit sie einen Neustart ueberleben.
+char     pin[9];
+uint16_t freigabeS;
+uint16_t freigabeMaxS;
+uint16_t alarmS;
+
+struct Gespeichert {
+  uint32_t kennung;          // passt sie nicht, steht im Flash noch nichts Gueltiges
+  char     pin[9];
+  uint16_t freigabeS;
+  uint16_t freigabeMaxS;
+  uint16_t alarmS;
+};
+const uint32_t KENNUNG = 0xA1A2A301;
+
 // Sensoren
 int           grundlinie[4];
 uint8_t       treffer[4]          = { 0, 0, 0, 0 };              // Messungen in Folge, die naeher als die Grundlinie waren
@@ -165,6 +195,9 @@ unsigned long letzteTaste   = 0;
 uint8_t       fehlversuche  = 0;
 bool          gesperrt      = false;
 unsigned long gesperrtSeit  = 0;
+
+// Innentaster: Abfragen in Folge mit gedruecktem Taster
+uint8_t tasterGedrueckt = 0;
 
 // Verbindung zur Kamera
 char    linkPuffer[41];
@@ -460,6 +493,68 @@ bool neueStoerung() {
   return neu;
 }
 
+// ---------- Einstellungen ----------
+// 4 bis 8 Zeichen, nur Tasten, die es am Tastenfeld gibt (ohne * und #)
+bool pinGueltig(const char *p) {
+  uint8_t n = 0;
+  while (n < 9 && p[n]) {
+    char c = p[n];
+    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'D'))) return false;
+    n++;
+  }
+  return n >= 4 && n <= 8;
+}
+
+// Uebernimmt neue Zeiten in Sekunden und haelt sie in sinnvollen Grenzen
+void zeitenSetzen(unsigned int mind, unsigned int hoechst, unsigned int alarm) {
+  if (mind < 1)   mind = 1;
+  if (mind > 120) mind = 120;
+  unsigned int untergrenze = (mind > 5) ? mind : 5;
+  if (hoechst < untergrenze) hoechst = untergrenze;
+  if (hoechst > 600)         hoechst = 600;
+  if (alarm < 5)   alarm = 5;
+  if (alarm > 600) alarm = 600;
+  freigabeS    = mind;
+  freigabeMaxS = hoechst;
+  alarmS       = alarm;
+}
+
+void einstellungenStandard() {
+  strcpy(pin, PIN_START);
+  zeitenSetzen(FREIGABE_S, FREIGABE_MAX_S, ALARM_S);
+}
+
+void einstellungenSpeichern() {
+  Gespeichert g;
+  g.kennung = KENNUNG;
+  memcpy(g.pin, pin, sizeof(g.pin));
+  g.freigabeS    = freigabeS;
+  g.freigabeMaxS = freigabeMaxS;
+  g.alarmS       = alarmS;
+  EEPROM.put(0, g);
+  EEPROM.commit();
+}
+
+void einstellungenLaden() {
+  EEPROM.begin(sizeof(Gespeichert));
+  Gespeichert g;
+  EEPROM.get(0, g);
+  if (g.kennung == KENNUNG && pinGueltig(g.pin)) {
+    memcpy(pin, g.pin, sizeof(pin));
+    pin[sizeof(pin) - 1] = '\0';
+    zeitenSetzen(g.freigabeS, g.freigabeMaxS, g.alarmS);
+    Serial.println(F("Einstellungen aus dem Flash geladen"));
+  } else {
+    einstellungenStandard();
+    Serial.println(F("Noch keine Einstellungen gespeichert - Startwerte aus dem Sketch"));
+  }
+  Serial.printf("Freigabe %u-%u s, Alarm %u s\n", freigabeS, freigabeMaxS, alarmS);
+}
+
+void einstellungenSenden() {
+  camLink.printf("E:%u,%u,%u\r\n", (unsigned)freigabeS, (unsigned)freigabeMaxS, (unsigned)alarmS);
+}
+
 // ---------- Zustand ----------
 void zustandSenden() {
   camLink.print("Z:");
@@ -538,18 +633,18 @@ void zustandBedienen() {
       break;
 
     case FREI: {
-      // FREI haelt MINDESTENS FREIGABE_MS, egal was die Sensoren sehen -
+      // FREI haelt MINDESTENS freigabeS, egal was die Sensoren sehen -
       // die Anlage darf waehrend der Freigabe unter keinen Umstaenden ausloesen.
       unsigned long seit = imZustandSeit();
       if (!melodieLaeuft) {
         if (FREI_TICK_MS > 0) piepMuster(BUZZER_LEISE, FREI_TICK_MS, FREI_TICK_PAUSE_MS);
         else                  buzzer(BUZZER_STILL);
       }
-      if (seit >= FREIGABE_MAX_MS) {
+      if (seit >= freigabeMaxS * 1000UL) {
         // Sicherheitsnetz: spaetestens jetzt scharf, auch wenn noch jemand drinsteht
         Serial.println(F("Freigabe abgelaufen (Hoechstdauer)"));
         setzeZustand(SCHARF);
-      } else if (seit >= FREIGABE_MS && millis() - letzteBelegung >= FREI_RUHE_MS) {
+      } else if (seit >= freigabeS * 1000UL && millis() - letzteBelegung >= FREI_RUHE_MS) {
         // Nach der Mindestzeit erst scharf schalten, wenn der Durchgang eine
         // Weile leer ist - sonst schlaegt der Sensor sofort beim Umschalten an.
         Serial.println(F("Freigabe abgelaufen"));
@@ -559,10 +654,10 @@ void zustandBedienen() {
     }
 
     case ALARM:
-      // Ohne Freigabe laeuft der Alarm nach ALARM_MS aus. Steht dann noch
+      // Ohne Freigabe laeuft der Alarm nach alarmS aus. Steht dann noch
       // jemand im Durchgang, geht es sofort wieder los.
       if (!melodieLaeuft) piepMuster(BUZZER_VOLL, 150, 150);
-      if (imZustandSeit() >= ALARM_MS) setzeZustand(SCHARF);
+      if (imZustandSeit() >= alarmS * 1000UL) setzeZustand(SCHARF);
       break;
   }
 }
@@ -582,6 +677,27 @@ void linkZeileAuswerten(const char *zeile) {
       dashboardIp[sizeof(dashboardIp) - 1] = '\0';
       Serial.printf("Kamera-Dashboard: http://%s\n", dashboardIp);
       Serial.println(F("                  oder http://alarmanlage.local"));
+    }
+  } else if (strcmp(zeile, "EINST?") == 0) {
+    einstellungenSenden();
+  } else if (strncmp(zeile, "ZEITEN:", 7) == 0) {
+    unsigned int mind, hoechst, alarm;
+    if (sscanf(zeile + 7, "%u,%u,%u", &mind, &hoechst, &alarm) == 3) {
+      zeitenSetzen(mind, hoechst, alarm);
+      einstellungenSpeichern();
+      Serial.printf("Zeiten im Dashboard geaendert: Freigabe %u-%u s, Alarm %u s\n",
+                    freigabeS, freigabeMaxS, alarmS);
+    }
+    einstellungenSenden();   // Antwort mit den Werten, die jetzt wirklich gelten
+  } else if (strncmp(zeile, "PIN:", 4) == 0) {
+    if (pinGueltig(zeile + 4)) {
+      strcpy(pin, zeile + 4);
+      fehlversuche = 0;
+      einstellungenSpeichern();
+      camLink.print("PIN:OK\r\n");
+      Serial.println(F("PIN im Dashboard geaendert"));
+    } else {
+      camLink.print("PIN:FEHLER\r\n");
     }
   }
 }
@@ -635,7 +751,7 @@ void keypadBedienen() {
   }
 
   if (taste == '#') {
-    if (strcmp(eingabe, PIN_CODE) == 0) {
+    if (strcmp(eingabe, pin) == 0) {
       Serial.println(F("PIN richtig"));
       fehlversuche = 0;
       eingabeLoeschen();
@@ -670,9 +786,12 @@ void keypadBedienen() {
 //  - P0 ist unbenutzt und liest immer HIGH. Ist es LOW (z. B. 0x00 bei einer
 //    gestoerten Abfrage), wird der Wert verworfen.
 //  - Der Taster muss bei zwei Abfragen in Folge gedrueckt sein.
+bool innentasterGedrueckt(uint8_t io) {
+  return (io & (1 << P_PRUEF)) && !(io & (1 << P_TASTER));
+}
+
 void innentasterBedienen(unsigned long jetzt) {
   static unsigned long letzteAbfrage = 0;
-  static uint8_t       gedrueckt     = 0;   // Abfragen in Folge mit gedruecktem Taster
 
   if (jetzt - letzteAbfrage < IO_INTERVALL_MS) return;
   letzteAbfrage = jetzt;
@@ -680,9 +799,9 @@ void innentasterBedienen(unsigned long jetzt) {
   uint8_t io = ioLesen();
   if (!(io & (1 << P_PRUEF))) return;
 
-  if (io & (1 << P_TASTER)) {
-    gedrueckt = 0;
-  } else if (gedrueckt < 2 && ++gedrueckt == 2) {
+  if (!innentasterGedrueckt(io)) {
+    tasterGedrueckt = 0;
+  } else if (tasterGedrueckt < 2 && ++tasterGedrueckt == 2) {
     Serial.println(F("Innentaster gedrueckt"));
     freigeben();
   }
@@ -700,6 +819,7 @@ void setup() {
   Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
   delay(200);
   Serial.println(F("\n\nAlarmanlage startet"));
+  einstellungenLaden();
 
   // WLAN wird am Hauptknoten nicht gebraucht - aus spart Strom
   WiFi.persistent(false);
@@ -712,6 +832,17 @@ void setup() {
   i2cStarten();
   ioSchreiben(0xFF);   // zweiter Expander: alle Pins als Eingang
 
+  // Innentaster beim Einschalten gedrueckt: PIN und Zeiten auf die Startwerte
+  // zuruecksetzen - der Weg, wenn die PIN vergessen ist
+  bool zurueckgesetzt = false;
+  if (innentasterGedrueckt(ioLesen())) {
+    einstellungenStandard();
+    einstellungenSpeichern();
+    zurueckgesetzt  = true;
+    tasterGedrueckt = 2;   // zaehlt erst nach dem Loslassen wieder als Freigabe
+    Serial.println(F("Innentaster beim Start gedrueckt - PIN und Zeiten auf Startwerte zurueckgesetzt"));
+  }
+
   keypad.begin();
   keypad.setDebounceTime(30);
 
@@ -723,8 +854,10 @@ void setup() {
   eingabeLoeschen();
   zustandSeit = millis();
   zustandSenden();
+  einstellungenSenden();
   Serial.println(F(">> SCHARF"));
   Serial.println(F("Bereit - PIN eingeben, mit # bestaetigen"));
+  if (zurueckgesetzt) tonOk();
 }
 
 // ---------- Loop ----------

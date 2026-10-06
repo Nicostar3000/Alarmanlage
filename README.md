@@ -366,6 +366,11 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 | **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
 | **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
 | **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung |
+| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern, **Test-Push** senden |
+
+PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
+nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
+Hauptknoten einschalten – dann gelten wieder die Startwerte.
 
 - **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 läuft sehr flüssig.
 - Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt automatisch Einzelbilder.
@@ -379,6 +384,8 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 | `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
+| `/einstellungen` | geltende Zeiten und Push-Dienste (GET) |
+| `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
 
 ### 📱 Push-Meldungen
 
@@ -391,6 +398,9 @@ Dienste – einer reicht, beide gehen auch:
 | **ntfy** | App installieren, ein Thema mit langem, zufälligem Namen abonnieren – kein Konto nötig | `NTFY_THEMA` |
 | **Telegram** | Bot bei `@BotFather` anlegen, eigene Chat-ID z. B. über `@userinfobot`, dem Bot einmal schreiben | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` |
 
+Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
+das Ergebnis je Dienst steht danach unter „Ereignisse“.
+
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
@@ -401,17 +411,18 @@ kommt oft verzögert an. Schritt für Schritt steht alles in der
 
 ## ⚙️ Einstellungen
 
-Die wichtigsten Werte im Sketch des Hauptknotens:
+Die wichtigsten Werte im Sketch des Hauptknotens. Die ersten vier sind
+Startwerte und lassen sich im Dashboard ändern:
 
 | Einstellung | Standard | Bedeutung |
 |---|:---:|---|
-| `PIN_CODE` | `1234` | die PIN |
+| `PIN_START` | `1234` | Start-PIN |
+| `FREIGABE_S` | 5 s | Start-Mindestdauer der Freigabe |
+| `FREIGABE_MAX_S` | 20 s | Start-Höchstdauer der Freigabe |
+| `ALARM_S` | 15 s | Start-Alarmdauer |
 | `SCHWELLE_CM` | 15 | wie stark der Abstand fallen muss |
 | `TREFFER_NOETIG` | 2 | Messungen in Folge bis zum Alarm |
-| `FREIGABE_MS` | 5 s | Mindestdauer der Freigabe |
 | `FREI_RUHE_MS` | 2 s | Durchgang so lange frei, bis wieder scharf |
-| `FREIGABE_MAX_MS` | 20 s | spätestens dann wieder scharf |
-| `ALARM_MS` | 15 s | Alarmdauer |
 | `STOERUNG_MS` | 3 s | so lange ohne Echo, bis es Alarm gibt |
 | `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
 | `SPERRE_MS` | 60 s | Sperrdauer |
