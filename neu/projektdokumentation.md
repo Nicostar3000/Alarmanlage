@@ -167,14 +167,32 @@ serielle Verbindung funktioniert nicht.
 ### Der ESP32-CAM ist zickig beim Strom
 
 Beim Streamen zieht er kurzzeitig bis zu 500 mA. An einem schwachen
-USB-Port oder mit einem dünnen Kabel bricht die Spannung ein, und im
-Monitor steht `Brownout detector was triggered`.
+USB-Port oder mit einem dünnen Kabel bricht die Spannung ein, im Monitor
+steht `Brownout detector was triggered` und im Dashboard unter „Ereignisse“
+`Neustart (Unterspannung), Kamera auf Standard`.
 
 Gegenmittel, in dieser Reihenfolge:
 
-1. Anderes, kürzeres USB-Kabel
-2. Port direkt am Rechner statt über einen Hub
-3. Elko mit 470–1000 µF zwischen `5V` und `GND` direkt am Board
+1. USB-Netzteil mit mindestens 1 A (besser 2 A) statt Laptop-Port, Hub oder
+   Powerbank
+2. Kurzes, dickes USB-Kabel – dünne Billigkabel verlieren viel Spannung
+3. Die beiden Drähte vom Adapter zum ESP32-CAM (`5V`, `GND`) so kurz wie
+   möglich, direkt von Pin zu Pin statt über Breadboard-Schienen, am besten
+   je zwei Drähte nebeneinander. Steckbrücken und Breadboard-Kontakte kosten
+   bei 500 mA schnell 0,3–0,4 V.
+4. Elko mit 470–1000 µF (mindestens 10 V) zwischen `5V` und `GND` direkt am
+   Board – Minus-Streifen an GND
+5. WLAN-Sendeleistung senken: `WLAN_SENDELEISTUNG` in `kameraknoten.ino`.
+   Sie steht schon auf `WIFI_POWER_13dBm` statt der 19,5 dBm ab Werk; die
+   nächste Stufe ist `WIFI_POWER_11dBm`. Kostet Reichweite.
+
+Zum Prüfen mit dem Multimeter zwischen `5V` und `GND` am ESP32-CAM messen,
+während das Live-Bild läuft: ab 4,75 V passt es, unter 4,5 V reicht die
+Versorgung nicht.
+
+Den Brownout-Schutz im Code abzuschalten, wie es oft im Internet steht, ist
+keine Lösung: Dann läuft der ESP mit zu wenig Spannung weiter und hängt sich
+auf oder rechnet falsch, statt sauber neu zu starten.
 
 ### Beim Festeinbau
 
@@ -752,7 +770,9 @@ nach etwa 12 s automatisch Einzelbilder – oben links steht dann
 
 Oben rechts im Bild steht die Signalstärke, z. B. `WLAN mittel (-71 dBm)`.
 Ab etwa −75 dBm („schwach“) reißt die Verbindung leicht ab – die
-Leiterplatten-Antenne des ESP32-CAM ist klein.
+Leiterplatten-Antenne des ESP32-CAM ist klein. Der ESP32-CAM sendet mit
+reduzierter Leistung (`WLAN_SENDELEISTUNG`, siehe Abschnitt 4); steht dort
+oft „schwach“, eine Stufe höher stellen oder Router bzw. Handy näher legen.
 
 Trennt das WLAN die Verbindung, steht der Grund unter „Ereignisse“, z. B.
 `WLAN weg: Signal verloren (200), zuletzt -79 dBm`, und sobald sie wieder
@@ -899,6 +919,7 @@ In `kameraknoten.ino`:
 | `PW_MAX_FEHLVERSUCHE` / `PW_SPERRE_MS` | falsche Passwörter bis zur Sperre und deren Dauer, Standard 5 und 60 s |
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
 | `FESTE_IP_NUTZEN` / `FESTE_IP` | feste Adresse fürs Dashboard; muss im Netz des WLANs liegen, sonst bleibt es bei der automatisch vergebenen |
+| `WLAN_SENDELEISTUNG` | Sendeleistung, Standard `WIFI_POWER_13dBm` (ab Werk 19,5 dBm); weniger = weniger Unterspannung, aber weniger Reichweite |
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
 | `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
 | `ZEITZONE` | für die Uhrzeit in Ereignissen und Push, Standard Deutschland |
@@ -926,7 +947,7 @@ Code.
 | Anlage springt nach der Freigabe sofort wieder auf SCHARF | alter Sketch-Stand – aktuellen `alarmanlage_hauptknoten.ino` flashen |
 | Kamera läuft auf dem Adapter, einzeln verkabelt aber nicht (Monitor leer, IP nicht erreichbar) | falscher GND-Pin – nur den GND neben 5V benutzen; Kabel auf IO12 statt IO13; Adapter-Buchsen spiegelverkehrt gesteckt – siehe Schritt 12 |
 | Kamerabild schwarz, `Camera probe failed` | Flachbandkabel sitzt nicht richtig – Stecker öffnen, neu einschieben |
-| `Brownout detector was triggered` | Spannung bricht ein – anderes Kabel, anderer Port, Elko am Board |
+| `Brownout detector was triggered` bzw. `Neustart (Unterspannung)` | Spannung bricht ein – Netzteil statt Laptop, kürzeres Kabel, kurze Drähte zum ESP32-CAM, Elko am Board, `WLAN_SENDELEISTUNG` senken; siehe Abschnitt 4 |
 | Upload zu groß beim ESP32-CAM | falsches Partition Scheme, siehe 5.1 |
 | Dashboard zeigt „Keine Verbindung zur Anlage“ | Hauptknoten aus, Link-Drähte nicht gekreuzt, GND der Boards nicht verbunden, oder auf dem ESP32-CAM läuft das `CameraWebServer`-Beispiel statt `kameraknoten.ino` |
 | PIN vergessen | Innentaster gedrückt halten und Hauptknoten einschalten – PIN und Zeiten sind wieder die Startwerte aus dem Sketch |
