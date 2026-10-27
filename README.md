@@ -347,7 +347,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und `FESTE_IP` eintragen, für Push optional `NTFY_THEMA` bzw. `TELEGRAM_TOKEN` und `TELEGRAM_CHAT`. `stream.cpp` muss im selben Ordner wie `kameraknoten.ino` liegen.
+5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `NTFY_THEMA` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
@@ -365,14 +365,15 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 | **Live-Bild** | MJPEG-Stream von Port 81; Auflösung, Kompression und 180°-Drehung unter „Kamera“ einstellbar und gespeichert |
 | **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
 | **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
-| **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung |
+| **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung, Neustart nach Absturz oder Unterspannung |
 | **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern, **Test-Push** senden |
 
 PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
 nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
 Hauptknoten einschalten – dann gelten wieder die Startwerte.
 
-- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 läuft sehr flüssig.
+- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt.
+- **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard`.
 - Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt automatisch Einzelbilder.
 - Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
@@ -393,19 +394,22 @@ Bei Klingel und Alarm kommt eine Meldung **mit Foto** aufs Handy, außerdem
 eine Warnung, wenn der Hauptknoten nicht mehr antwortet. Eingebaut sind zwei
 Dienste – einer reicht, beide gehen auch:
 
-| Dienst | Einrichtung | Im Sketch |
+| Dienst | Einrichtung | In `zugangsdaten.h` |
 |---|---|---|
-| **ntfy** | App installieren, ein Thema mit langem, zufälligem Namen abonnieren – kein Konto nötig | `NTFY_THEMA` |
+| **ntfy** (empfohlen) | App installieren, ein Thema mit langem, zufälligem Namen abonnieren – kein Konto nötig | `NTFY_THEMA` |
 | **Telegram** | Bot bei `@BotFather` anlegen, eigene Chat-ID z. B. über `@userinfobot`, dem Bot einmal schreiben | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` |
 
 Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
-das Ergebnis je Dienst steht danach unter „Ereignisse“.
+das Ergebnis je Dienst steht danach unter „Ereignisse“. Tippt man eine
+ntfy-Meldung an, öffnet sich das Dashboard (im eigenen WLAN).
 
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
 
-> ⚠️ Echte Zugangsdaten (WLAN, Token, Thema) **nicht** ins Repo hochladen.
+> ⚠️ Die echten Zugangsdaten (WLAN, Token, Thema) stehen in `zugangsdaten.h`
+> und liegen mit im Repo – das geht nur, solange es **privat** bleibt. Vor
+> einem Veröffentlichen die Datei entfernen und die Passwörter ändern.
 
 ---
 
@@ -431,17 +435,22 @@ Startwerte und lassen sich im Dashboard ändern:
 | `BUZZER_LEISE_PWM` | 80 | Lautstärke des Ticks (1–1023) |
 | `PASSIV_HZ` | 0 | bei passivem Buzzer die Tonhöhe, z. B. 2000 |
 
-Im Sketch des Kameraknotens:
+Kameraknoten, in `zugangsdaten.h`:
 
 | Einstellung | Standard | Bedeutung |
 |---|:---:|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
 | `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
+| `NTFY_THEMA` | leer = aus | Push über ntfy |
+| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
+
+Kameraknoten, in `kameraknoten.ino`:
+
+| Einstellung | Standard | Bedeutung |
+|---|:---:|---|
 | `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
 | `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
 | `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
-| `NTFY_THEMA` | leer = aus | Push über ntfy |
-| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
 
 ---
@@ -451,7 +460,7 @@ Im Sketch des Kameraknotens:
 Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
 
 - Das Dashboard läuft über **HTTP**. **Nicht per Portweiterleitung ins Internet freigeben** – für Zugriff von unterwegs WireGuard oder Tailscale nutzen.
-- PIN und Dashboard-Passwort stehen im Klartext im Code.
+- Start-PIN und Dashboard-Passwort stehen im Klartext im Code bzw. in `zugangsdaten.h`.
 - Das Kamerabild sieht jeder im WLAN ohne Passwort; geschützt ist nur das Freischalten.
 - Der Buzzer ist ein Signalgeber, keine Sirene.
 - Bei Stromausfall ist die Anlage aus.
@@ -477,15 +486,14 @@ Alarmanlage/
 │   └── modelle_erzeugen.py      Generator für Modelle und Bilder
 ├── neu/                         ✅ aktueller Stand
 │   ├── alarmanlage_hauptknoten/ Sketch ESP8266
-│   ├── kameraknoten/            Sketch ESP32-CAM (mit stream.cpp)
+│   ├── kameraknoten/            Sketch ESP32-CAM (mit stream.cpp und zugangsdaten.h)
 │   ├── anleitung.md             Kurzfassung Verkabelung
 │   ├── steckanleitung.md        Kabel für Kabel
 │   └── projektdokumentation.md  ausführliche Doku
-├── CameraWebServerScript/       Espressif-Beispiel, nur zum Kameratest
-├── Mats,Nico/                   alte Variante (2× ESP8266, ESP-NOW)
-├── Claude outputs/              Blockschaltbild, Verkabelungsliste
-└── archiv/                      ältere Stände, nicht mehr verwenden
+└── CameraWebServerScript/       Espressif-Beispiel, nur zum Kameratest
 ```
+
+Ältere Stände (ESP-NOW-Variante, Archiv) stehen nur noch im Git-Verlauf.
  
 ---
 

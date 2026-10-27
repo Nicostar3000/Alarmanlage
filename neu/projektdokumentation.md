@@ -571,18 +571,27 @@ Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
 ### Schritt 14 – Kameraknoten einrichten
 
-Im Sketch `kameraknoten/kameraknoten.ino` eintragen – **nicht** im
-`CameraWebServer`-Beispiel, das spricht nicht mit dem Hauptknoten:
+Die Zugangsdaten stehen gesammelt in der Datei **`zugangsdaten.h`** im
+Ordner `kameraknoten`:
 
 - `WLAN_SSID` und `WLAN_PASSWORT`
 - `DASHBOARD_PW` – das Passwort fürs Freischalten aus der Ferne
-- `FESTE_IP` – die feste Adresse fürs Dashboard (siehe unten)
 - optional `NTFY_THEMA` bzw. `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` für
   Push-Meldungen aufs Handy (siehe Abschnitt 7)
 
-Im Ordner `kameraknoten` liegen zwei Dateien: `kameraknoten.ino` und
-`stream.cpp` (das Live-Bild). Beide gehören zusammen – die Arduino IDE zeigt
-`stream.cpp` als zweiten Reiter und kompiliert sie automatisch mit.
+Das Repo ist privat, deshalb liegt `zugangsdaten.h` mit auf GitHub. Soll es
+einmal öffentlich werden, die Datei vorher aus dem Repo nehmen und alle
+Passwörter und das ntfy-Thema ändern – im Git-Verlauf stehen sie sonst
+weiter.
+
+Im Sketch `kameraknoten/kameraknoten.ino` selbst steht nur noch `FESTE_IP`,
+die feste Adresse fürs Dashboard (siehe unten). Geflasht wird
+`kameraknoten.ino` – **nicht** das `CameraWebServer`-Beispiel, das spricht
+nicht mit dem Hauptknoten.
+
+Im Ordner `kameraknoten` liegen damit drei Dateien: `kameraknoten.ino`,
+`stream.cpp` (das Live-Bild) und `zugangsdaten.h`. Die Arduino IDE zeigt sie
+als Reiter und kompiliert sie automatisch mit.
 
 **Feste IP wählen:** Einmal mit `FESTE_IP_NUTZEN = false` flashen und
 ablesen, welche Adresse das WLAN automatisch vergibt, z. B. `192.168.0.37`.
@@ -648,7 +657,8 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 - **Ereignisse** – die letzten 10: Klingel, Alarm, Freigaben, falsche
   Passwörter, Verbindung zum Hauptknoten. Mit Uhrzeit, sobald der
   Kameraknoten sie aus dem Internet geholt hat, sonst „vor 3 min“. Nach einem
-  Neustart ist die Liste leer.
+  Neustart ist die Liste leer – bis auf den Grund, falls der Kameraknoten
+  abgestürzt ist (siehe „Absturz“ unten).
 - **Kamera** (aufklappen) – Auflösung, Kompression und „Bild um 180°
   drehen“. Die Einstellungen gelten sofort und bleiben auch nach einem
   Neustart erhalten.
@@ -699,6 +709,24 @@ Mehr **Kompression** (Regler nach rechts) macht die Bilder kleiner und den
 Stream flüssiger, aber unschärfer. Bei schwachem WLAN zuerst die Auflösung
 senken.
 
+320 × 240 ist die kleinste Stufe. 160 × 120 gibt es nicht mehr: Darauf ist
+niemand zu erkennen, und beim Umstellen darauf ist die Kamera im Test
+abgestürzt. Der Stream schickt höchstens 20 Bilder pro Sekunde – bei kleiner
+Auflösung würde die Kamera sonst so viele liefern, dass WLAN und Prozessor
+dauernd voll ausgelastet sind und das Board mehr Strom zieht.
+
+**Absturz:** Startet der Kameraknoten nach einem Absturz, einem Watchdog
+oder einem Spannungseinbruch neu, setzt er Auflösung und Kompression auf
+den Standard zurück. Sonst würde eine Einstellung, die den Absturz auslöst,
+ihn bei jedem Start wiederholen. Unter „Ereignisse“ steht dann z. B.
+`Neustart (Unterspannung), Kamera auf Standard`:
+
+| Grund | Bedeutung |
+|---|---|
+| `Unterspannung` | Brownout – die Stromversorgung bricht ein, siehe Abschnitt 4 und Fehlersuche |
+| `Absturz` | Programmfehler – Monitor mitlaufen lassen, die Fehlermeldung (`Guru Meditation Error …`) zeigt die Stelle |
+| `Watchdog` | ein Task hing zu lange – ebenfalls die Ausgabe im Monitor sichern |
+
 Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter bekommt
 nach 5 s automatisch Einzelbilder – oben links steht dann „Einzelbilder“.
 Das ist langsamer, aber er sieht etwas.
@@ -736,17 +764,24 @@ schnelles „Es klingelt“ der schlechteste Weg.
 
 **ntfy** – am einfachsten, kein Konto nötig:
 
-1. App „ntfy“ aufs Handy laden (Android und iOS, kostenlos).
-2. In der App ein Thema abonnieren, mit einem langen, zufälligen Namen, z. B.
-   `alarmanlage-k7x2q9wm`. **Der Name ist das einzige Geheimnis** – wer ihn
-   kennt, liest mit. Also nicht einfach `alarmanlage` nehmen.
-3. Denselben Namen im Sketch bei `NTFY_THEMA` eintragen.
+1. App „ntfy“ aufs Handy laden (Android: Google Play oder F-Droid, iOS: App
+   Store, kostenlos).
+2. In der App auf **+** tippen und ein Thema abonnieren, mit einem langen,
+   zufälligen Namen, z. B. `alarmanlage-k7x2q9wm4t`. Server bleibt
+   `ntfy.sh`. **Der Name ist das einzige Geheimnis** – wer ihn kennt, liest
+   mit. Also nicht einfach `alarmanlage` nehmen.
+3. Denselben Namen in `zugangsdaten.h` bei `NTFY_THEMA` eintragen.
+4. Android: In den Systemeinstellungen der App den Akku-Sparmodus für ntfy
+   abschalten, sonst kommen Meldungen verspätet.
+
+Antippen einer Meldung öffnet das Dashboard – das klappt im eigenen WLAN,
+von unterwegs nur über einen Tunnel (siehe Abschnitt 10).
 
 **Telegram**:
 
 1. In Telegram den Kontakt `@BotFather` öffnen, `/newbot` schicken und den
    Anweisungen folgen. Am Ende steht dort der **Token**, z. B.
-   `123456789:AAH…` – bei `TELEGRAM_TOKEN` eintragen.
+   `123456789:AAH…` – in `zugangsdaten.h` bei `TELEGRAM_TOKEN` eintragen.
 2. Die eigene **Chat-ID** herausfinden, z. B. über den Kontakt
    `@userinfobot` – bei `TELEGRAM_CHAT` eintragen.
 3. Dem neuen Bot einmal irgendeine Nachricht schicken. Vorher darf er dir
@@ -761,9 +796,10 @@ steht das ebenfalls dort.
 Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
 nur die Meldungen kommen nicht an.
 
-> **Token und Thema nicht auf GitHub hochladen** – genau wie das
-> WLAN-Passwort. Wer den Telegram-Token hat, kann als euer Bot schreiben;
-> wer das ntfy-Thema kennt, liest mit.
+> **Token und Thema nur in ein privates Repo** – genau wie das
+> WLAN-Passwort. Sie stehen in `zugangsdaten.h`; vor einem Veröffentlichen
+> die Datei entfernen und alles ändern. Wer den Telegram-Token hat, kann als
+> euer Bot schreiben; wer das ntfy-Thema kennt, liest mit.
 
 ---
 
@@ -794,16 +830,24 @@ einstellen“ geändert, gilt der dort gespeicherte Wert (siehe Abschnitt 7).
 
 ### Kameraknoten
 
+In `zugangsdaten.h`:
+
 | Einstellung | Bedeutung |
 |---|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | Zugangsdaten |
 | `DASHBOARD_PW` | Passwort fürs Freischalten – lang wählen, nicht `geheim` lassen |
+| `NTFY_THEMA` | Push über ntfy; leer = aus (siehe Abschnitt 7) |
+| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | Push über Telegram; leer = aus |
+
+In `kameraknoten.ino`:
+
+| Einstellung | Bedeutung |
+|---|---|
 | `PW_MAX_FEHLVERSUCHE` / `PW_SPERRE_MS` | falsche Passwörter bis zur Sperre und deren Dauer, Standard 5 und 60 s |
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
 | `FESTE_IP_NUTZEN` / `FESTE_IP` | feste Adresse fürs Dashboard; muss im Netz des WLANs liegen, sonst bleibt es bei der automatisch vergebenen |
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
-| `NTFY_THEMA` / `NTFY_SERVER` | Push über ntfy; leer = aus (siehe Abschnitt 7) |
-| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | Push über Telegram; leer = aus |
+| `NTFY_SERVER` | ntfy-Server, Standard `https://ntfy.sh` |
 | `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
 | `ZEITZONE` | für die Uhrzeit in Ereignissen und Push, Standard Deutschland |
 
@@ -837,6 +881,7 @@ Code.
 | PIN im Sketch geändert, gilt aber nicht | Im Flash steht eine im Dashboard gesetzte PIN. Im Dashboard ändern oder wie bei „PIN vergessen“ zurücksetzen |
 | „Keine Antwort vom Hauptknoten“ beim Speichern | Der Befehl kommt nicht an: Kabel GPIO14 → D3 prüfen (diese Richtung braucht sonst nur die Freigabe aus dem Dashboard), oder auf dem ESP8266 läuft noch ein alter Sketch-Stand |
 | Beim Kompilieren: `streamStarten` nicht gefunden | `stream.cpp` fehlt im Ordner `kameraknoten` |
+| Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser streamt schon, oder Port 81 wird im Netz blockiert |
 | Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |
 | Push kommt nicht an | Monitor zeigt `Push … FEHLER`: Thema bzw. Token und Chat-ID prüfen; bei Telegram dem Bot zuerst selbst eine Nachricht schicken; ohne Internet geht kein Push |
@@ -881,7 +926,8 @@ benannt:
   (`setInsecure()`). Verschlüsselt ist die Verbindung trotzdem, aber jemand,
   der sich gezielt dazwischenschaltet, könnte mitlesen. Für ein
   Funktionsmuster vertretbar, für eine echte Anlage nicht.
-- Telegram-Token und ntfy-Thema stehen im Klartext im Code.
+- Telegram-Token und ntfy-Thema stehen im Klartext in `zugangsdaten.h` und
+  damit auch im Flash des ESP32-CAM.
 - Das Live-Bild kann immer nur ein Browser gleichzeitig streamen.
 
 ---
@@ -926,6 +972,7 @@ Alles Aktuelle liegt im Ordner `neu`:
 | `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino` | Sketch für den ESP8266 – Sensoren, Keypad, Alarmlogik |
 | `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard, Push |
 | `kameraknoten/stream.cpp` | gehört zum Kameraknoten: Live-Bild auf Port 81 |
+| `kameraknoten/zugangsdaten.h` | gehört zum Kameraknoten: WLAN, Dashboard-Passwort, Push – nur im privaten Repo |
 | `anleitung.md` | Kurzfassung der Verkabelung |
 | `steckanleitung.md` | Steckanleitung, Kabel für Kabel |
 | `projektdokumentation.md` | dieses Dokument |
@@ -937,10 +984,9 @@ Außerhalb von `neu`:
 | `README.md` | Überblick fürs GitHub-Repo mit Diagrammen und 3D-Modellen |
 | `docs/` | Renderings und STL-Modelle, dazu das Python-Skript, das sie erzeugt |
 | `CameraWebServerScript/` | Espressif-Beispiel, nur für den Kameratest in Schritt 2 |
-| `Mats,Nico/keypadknoten`, `Mats,Nico/sensorknoten` | alte Variante mit zwei ESP8266 und ESP-NOW |
-| `Claude outputs/` | Blockschaltbild und Verkabelungsliste für Cirkit Designer |
-| `archiv/` | ältere Stände, nicht mehr verwenden |
 
-Die beiden alten Sketches brauchst du nur, falls Außenkasten und Türrahmen
-doch weiter auseinanderliegen als etwa ein Meter – dann wird I2C unzuverlässig
-und eine Zwei-Board-Lösung mit Funk ist der bessere Weg.
+Die alte Variante mit zwei ESP8266 und ESP-NOW, das Archiv und die
+Cirkit-Pläne sind gelöscht und stehen nur noch im Git-Verlauf. Die
+ESP-NOW-Variante lohnt sich nur, falls Außenkasten und Türrahmen doch weiter
+auseinanderliegen als etwa ein Meter – dann wird I2C unzuverlässig und eine
+Zwei-Board-Lösung mit Funk ist der bessere Weg.
