@@ -870,12 +870,14 @@ const $=id=>document.getElementById(id);
 // ihn dem <img> zu ueberlassen: Reisst er ab oder kommt 5 s lang kein neues
 // Bild, verbindet sie sich neu, statt auf einem eingefrorenen Bild stehen
 // zu bleiben. Bringen zwei Versuche in Folge kein einziges Bild - etwa weil
-// schon ein anderer Browser streamt -, holt sie laufend Einzelbilder, das
-// naechste immer erst, wenn das vorige da ist.
+// schon ein anderer Browser streamt oder die Kamera gerade neu startet -,
+// holt sie Einzelbilder, das naechste immer erst, wenn das vorige da ist,
+// und probiert alle 20 s, ob der Stream wieder geht.
 const bild=$('bild'),modus=$('modus');
-let abbruch=null,lebenszeichen=0,bilder=0;
+let abbruch=null,lebenszeichen=0,bilder=0,einzeln=false;
 function zeigeBild(daten){
   const alt=bild.src;
+  einzeln=false;
   bild.src=URL.createObjectURL(new Blob([daten],{type:'image/jpeg'}));
   if(alt.startsWith('blob:'))URL.revokeObjectURL(alt);
   lebenszeichen=Date.now();bilder++;modus.textContent='Live';
@@ -905,22 +907,18 @@ async function live(){
 setInterval(()=>{if(abbruch&&Date.now()-lebenszeichen>5000)abbruch.abort();},1000);
 async function liveHalten(){
   let leer=0;   // Versuche in Folge ohne ein einziges Bild
-  while(leer<2){
+  for(;;){
     const vorher=bilder;
     try{await live();}catch(e){}
     leer=bilder>vorher?0:leer+1;
-    modus.textContent='Verbinde neu ...';
-    await new Promise(r=>setTimeout(r,1000));
+    if(leer>=2&&!einzeln){einzeln=true;modus.textContent='Einzelbilder';einzelbild();}
+    else if(!einzeln)modus.textContent='Verbinde neu ...';
+    await new Promise(r=>setTimeout(r,einzeln?20000:1000));
   }
-  abbruch=null;aufEinzelbilder();
 }
-function einzelbild(){bild.src='/capture?t='+Date.now();}
-function aufEinzelbilder(){
-  modus.textContent='Einzelbilder';
-  bild.onload=()=>setTimeout(einzelbild,300);
-  bild.onerror=()=>setTimeout(einzelbild,2000);
-  einzelbild();
-}
+function einzelbild(){if(einzeln)bild.src='/capture?t='+Date.now();}
+bild.onload=()=>{if(einzeln)setTimeout(einzelbild,300);};
+bild.onerror=()=>{if(einzeln)setTimeout(einzelbild,2000);};
 liveHalten();
 
 // Zustand, Klingel und Ereignisse
