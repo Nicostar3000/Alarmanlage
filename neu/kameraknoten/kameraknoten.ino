@@ -71,6 +71,14 @@ const unsigned long PW_SPERRE_MS        = 60000;  // Sperre fuers Freischalten n
 const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 
+// WLAN-Sendeleistung. Weniger Leistung = kleinere Stromspitzen beim Senden
+// und damit weniger "Neustart (Unterspannung)" - aber auch weniger
+// Reichweite. Der ESP32 sendet ab Werk mit WIFI_POWER_19_5dBm.
+// Weitere Stufen: WIFI_POWER_17dBm, WIFI_POWER_15dBm, WIFI_POWER_13dBm,
+// WIFI_POWER_11dBm, WIFI_POWER_8_5dBm. Steht oben rechts im Bild "schwach",
+// eine Stufe hoeher; kommt weiter Unterspannung, eine Stufe niedriger.
+const wifi_power_t WLAN_SENDELEISTUNG = WIFI_POWER_13dBm;
+
 // Telegram-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
 // Hauptknoten nicht mehr erreichbar ist. Einrichtung siehe Projektdokumentation.
 const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine Klingel-Meldung pro 15 s
@@ -616,10 +624,12 @@ void klingelBedienen() {
 // Wartet bis zu 20 s auf das WLAN. Energiesparen bleibt aus: Mit ihm legt
 // sich das Funkmodul zwischendurch schlafen, der Stream stockt und reisst
 // nach einer Weile ab - das Espressif-Beispiel "CameraWebServer" schaltet
-// es aus demselben Grund ab.
+// es aus demselben Grund ab. Die Sendeleistung laesst sich erst setzen,
+// wenn das WLAN laeuft, also nach WiFi.begin().
 bool wlanVerbinden() {
   WiFi.begin(WLAN_SSID, WLAN_PASSWORT);
   WiFi.setSleep(false);
+  WiFi.setTxPower(WLAN_SENDELEISTUNG);
   Serial.print("Verbinde mit WLAN");
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
