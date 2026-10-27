@@ -83,6 +83,7 @@ const unsigned long IP_MELDEN_MS     = 10000;  // IP regelmaessig melden, falls 
 const unsigned long LINK_TIMEOUT_MS  = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
 const unsigned long KAMERA_HAENGT_MS = 15000;  // so lange auf ein Bild warten = Kamera haengt
 const uint8_t       KAMERA_MAX_FEHLER = 3;     // so viele Bildabrufe in Folge ohne Bild = Kamera haengt
+const unsigned long WLAN_NEU_MS      = 15000;  // ohne WLAN: so oft selbst einen neuen Verbindungsversuch starten
 
 // Pins
 const int PIN_KLINGEL = 15;   // Taster gegen GND
@@ -133,6 +134,11 @@ volatile unsigned long bildWartetSeit = 0;   // 0 = wartet gerade nicht
 RTC_NOINIT_ATTR uint32_t neustartMarke;
 const uint32_t MARKE_KAMERA_HING = 0x4B414D48;
 
+// WLAN: Grund der letzten Trennung. Setzt der WLAN-Task, ausgewertet wird er
+// in wlanBedienen() - die Ereignisliste wird nur aus loop() beschrieben.
+volatile uint8_t wlanTrennGrund = 0;
+int8_t           wlanSignal     = 0;   // zuletzt gemessene Signalstaerke in dBm, 0 = unbekannt
+
 // Zustand der Anlage, wie ihn der Hauptknoten meldet
 uint8_t       anlagenZustand        = 0;      // 0 SCHARF, 1 FREI, 2 ALARM
 bool          zustandBekannt        = false;  // schon eine gueltige Meldung bekommen
@@ -182,7 +188,7 @@ uint8_t qualitaet     = QUALITAET_STANDARD;
 bool    gedreht       = false;
 
 // Ereignisliste fuers Dashboard (Ringpuffer, die letzten 10)
-struct Ereignis { unsigned long ms; time_t zeit; char text[48]; };
+struct Ereignis { unsigned long ms; time_t zeit; char text[64]; };
 const uint8_t EREIGNIS_MAX = 10;
 Ereignis ereignisse[EREIGNIS_MAX];
 uint8_t  ereignisAnzahl  = 0;
@@ -659,12 +665,39 @@ void festeIpUebernehmen() {
   }
 }
 
+// Laeuft im WLAN-Task, nicht in loop() - deshalb nur den Grund merken
+void wlanGetrennt(WiFiEvent_t ereignis, WiFiEventInfo_t info) {
+  wlanTrennGrund = info.wifi_sta_disconnected.reason;
+}
+
+// Die haeufigsten Gruende, aus denen ein WLAN bzw. Hotspot die Verbindung trennt
+const char *trennGrundText(uint8_t grund) {
+  switch (grund) {
+    case 200:                    return "Signal verloren";
+    case 201: case 210:
+    case 211: case 212:          return "Hotspot nicht gefunden";
+    case 3:                      return "Hotspot hat getrennt";
+    case 4:                      return "wegen Inaktivität getrennt";
+    case 2:                      return "Anmeldung abgelaufen";
+    case 5:                      return "Hotspot voll";
+    case 15: case 202: case 204: return "Anmeldung fehlgeschlagen";
+    default:                     return "getrennt";
+  }
+}
+
 // Kuemmert sich auch um den Fall, dass das WLAN erst nach setup() steht.
+// Nach einer Trennung steht der Grund in der Ereignisliste, und steht die
+// Verbindung nach WLAN_NEU_MS nicht wieder, wird nachgeholfen - von allein
+// verbindet der ESP32 nicht nach jedem Grund neu.
 void wlanBedienen() {
-  static bool          verbunden       = false;
-  static bool          ersteVerbindung = true;
-  static bool          mdnsLaeuft      = false;
-  static unsigned long letzteIpMeldung = 0;
+  static bool          verbunden        = false;
+  static bool          ersteVerbindung  = true;
+  static bool          mdnsLaeuft       = false;
+  static unsigned long letzteIpMeldung  = 0;
+  static unsigned long letzteMessung    = 0;
+  static unsigned long getrenntSeit     = 0;   // 0 = nicht getrennt
+  static bool          trennungGemeldet = false;
+  static unsigned long letzterVersuch   = 0;
 
   bool jetztVerbunden = (WiFi.status() == WL_CONNECTED);
 
@@ -676,7 +709,43 @@ void wlanBedienen() {
       jetztVerbunden = (WiFi.status() == WL_CONNECTED);
     }
     configTzTime(ZEITZONE, "pool.ntp.org", "time.nist.gov");
+    wlanTrennGrund = 0;   // die Trennung beim Wechsel auf die feste IP zaehlt nicht
   }
+
+  if (jetztVerbunden && millis() - letzteMessung >= 2000) {
+    letzteMessung = millis();
+    wlanSignal    = WiFi.RSSI();
+  }
+
+  // Trennung: Der Grund kommt aus dem WLAN-Task, eventuell einen Moment nach
+  // dem Statuswechsel - deshalb bis zu 1 s auf ihn warten.
+  if (verbunden && !jetztVerbunden) {
+    getrenntSeit     = millis();
+    letzterVersuch   = getrenntSeit;
+    trennungGemeldet = false;
+  }
+  if (getrenntSeit && !trennungGemeldet &&
+      (wlanTrennGrund || jetztVerbunden || millis() - getrenntSeit > 1000)) {
+    trennungGemeldet = true;
+    unsigned grund = wlanTrennGrund;
+    char text[64];
+    if (wlanSignal) snprintf(text, sizeof(text), "WLAN weg: %s (%u), zuletzt %d dBm", trennGrundText(grund), grund, wlanSignal);
+    else            snprintf(text, sizeof(text), "WLAN weg: %s (%u)", trennGrundText(grund), grund);
+    ereignisMerken(text);
+  }
+  if (!jetztVerbunden && millis() - letzterVersuch >= WLAN_NEU_MS) {
+    letzterVersuch = millis();
+    Serial.println("WLAN: neuer Verbindungsversuch");
+    WiFi.reconnect();
+  }
+  if (jetztVerbunden && getrenntSeit) {
+    char text[64];
+    snprintf(text, sizeof(text), "WLAN wieder da nach %lu s", (millis() - getrenntSeit) / 1000);
+    ereignisMerken(text);
+    getrenntSeit   = 0;
+    wlanTrennGrund = 0;
+  }
+
   if (jetztVerbunden && !verbunden) {
     Serial.print("Dashboard erreichbar unter: http://");
     Serial.println(WiFi.localIP());
@@ -712,6 +781,8 @@ h2{font-size:15px;font-weight:600;margin:0 0 8px}
 .bildrahmen{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
 .bildrahmen img{width:100%;height:100%;object-fit:contain;display:block}
 .marke{position:absolute;top:8px;left:8px;font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff}
+.marke.rechts{left:auto;right:8px}
+.marke:empty{display:none}
 .karte{background:var(--karte);border-radius:12px;padding:16px;margin-top:12px}
 .status{font-weight:600;padding:4px 12px;border-radius:999px;font-size:14px;white-space:nowrap}
 .scharf{background:#2d4a2d;color:#9fe1a0}
@@ -742,7 +813,7 @@ details button{width:100%;margin-top:10px}
 .warnung{color:#ffb340}
 </style></head><body><main>
 <header><h1>Alarmanlage</h1><span id="status" class="status weg">...</span></header>
-<div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke">...</span></div>
+<div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke">...</span><span id="wlan" class="marke rechts"></span></div>
 <div class="karte">
   <div id="klingelbox"></div>
   <form id="freiform">
@@ -859,6 +930,7 @@ function status(){
     k.textContent=alarm?'Alarm ausschalten':'Freischalten';
     k.className=alarm?'aus':'';
     $('klingelbox').innerHTML=d.klingel?'<div class="klingel">Es hat geklingelt</div>':'';
+    $('wlan').textContent=d.rssi?'WLAN '+(d.rssi>=-67?'gut':d.rssi>=-75?'mittel':'schwach')+' ('+d.rssi+' dBm)':'';
     const l=$('liste');l.innerHTML='';
     if(!d.ereignisse.length){const li=document.createElement('li');li.textContent='Noch nichts passiert';l.append(li);}
     d.ereignisse.forEach(e=>{
@@ -952,6 +1024,7 @@ void handleStatus() {
   String json = "{\"zustand\":" + String(anlagenZustand) +
                 ",\"verbunden\":" + (hauptknotenVerbunden() ? "true" : "false") +
                 ",\"klingel\":" + (klingelAktiv ? "true" : "false") +
+                ",\"rssi\":" + String((int)wlanSignal) +
                 ",\"ereignisse\":[";
   // neuestes zuerst
   for (uint8_t k = 0; k < ereignisAnzahl; k++) {
@@ -1190,6 +1263,7 @@ void setup() {
     ESP.restart();
   }
 
+  WiFi.onEvent(wlanGetrennt, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.mode(WIFI_STA);
   if (!wlanVerbinden()) {
     Serial.println("Noch kein WLAN - Dashboard vorerst nicht erreichbar, Klingel geht trotzdem");
