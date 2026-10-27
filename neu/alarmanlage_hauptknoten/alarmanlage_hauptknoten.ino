@@ -443,7 +443,7 @@ void grundlinieMessen() {
 
 // Alle vier Sensoren messen und auswerten. Ein einzelner Ausreisser loest
 // nichts aus, erst TREFFER_NOETIG Messungen in Folge. Ein Sensor ohne Echo
-// galt frueher einfach als "frei" - jetzt wird er nach STOERUNG_MS gemeldet.
+// gilt nach STOERUNG_MS als gestoert.
 void sensorenMessen(unsigned long jetzt) {
   if (jetzt - letzteMessung < MESS_INTERVALL_MS) return;
   letzteMessung = jetzt;
