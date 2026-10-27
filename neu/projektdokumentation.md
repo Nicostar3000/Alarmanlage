@@ -748,6 +748,44 @@ Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter bekommt
 nach etwa 12 s automatisch Einzelbilder – oben links steht dann
 „Einzelbilder“. Das ist langsamer, aber er sieht etwas.
 
+### WLAN und Handy-Hotspot
+
+Oben rechts im Bild steht die Signalstärke, z. B. `WLAN mittel (-71 dBm)`.
+Ab etwa −75 dBm („schwach“) reißt die Verbindung leicht ab – die
+Leiterplatten-Antenne des ESP32-CAM ist klein.
+
+Trennt das WLAN die Verbindung, steht der Grund unter „Ereignisse“, z. B.
+`WLAN weg: Signal verloren (200), zuletzt -79 dBm`, und sobald sie wieder
+steht `WLAN wieder da nach 8 s`. Der Kameraknoten versucht es alle 15 s
+selbst neu.
+
+| Grund | Bedeutung |
+|---|---|
+| `Signal verloren (200)` | zu weit weg oder gestört – Handy bzw. Router näher heran |
+| `Hotspot nicht gefunden (201)` | Hotspot aus, auf 5 GHz umgestellt oder außer Reichweite |
+| `Hotspot hat getrennt (3)` | das Handy hat den Hotspot abgeschaltet oder den ESP rausgeworfen – Zeitlimit, Akku-Sparmodus |
+| `wegen Inaktivität getrennt (4)` | das Handy hält den ESP für untätig – Energiesparen am Handy abschalten |
+| `Anmeldung fehlgeschlagen` | Passwort falsch oder Verschlüsselung passt nicht (nur WPA3) |
+
+Fehlt so ein Eintrag und steht stattdessen `Kameraknoten gestartet`,
+`Neustart (Unterspannung)` oder `Neustart (Kamera hing)` in der Liste, war es
+keine WLAN-Trennung, sondern ein Neustart – dann siehe „Absturz“ und
+„Einfrieren“ oben.
+
+**Mit einem Handy-Hotspot:**
+
+- Der ESP32 kann nur **2,4 GHz**. iPhone: *Persönlicher Hotspot →
+  Maximale Kompatibilität* einschalten. Android: Band *2,4 GHz* wählen und
+  als Sicherheit *WPA2* statt nur WPA3.
+- Am Handy das **automatische Abschalten** des Hotspots („Zeitlimit“,
+  „Hotspot automatisch ausschalten“) und den **Energiesparmodus** abschalten.
+- Das Handy nicht weiter als ein paar Meter vom Türrahmen weglegen.
+- **Die feste IP gilt im Hotspot nicht:** Hotspots vergeben eigene Adressen
+  (iPhone `172.20.10.x`, Android wechselnd), `FESTE_IP` passt dann nicht und
+  der Kameraknoten bleibt bei der automatischen Adresse. Sie steht im
+  Monitor und in der Geräteliste des Hotspots; oft geht auch
+  `http://alarmanlage.local`.
+
 ### Adressen
 
 | Adresse | Zweck |
@@ -899,6 +937,8 @@ Code.
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser streamt schon, oder Port 81 wird im Netz blockiert |
 | Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |
 | Bild friert ein, oben links steht oft „Verbinde neu …“ | WLAN zu schwach oder gestört – Kamera näher an den Router, kleinere Auflösung; steht unter „Ereignisse“ `Kamera hing` oder `Unterspannung`, siehe Abschnitt 7 „Einfrieren“ |
+| Kamera fliegt aus dem WLAN bzw. Hotspot | Grund unter „Ereignisse“ (`WLAN weg: …`) und Signalstärke oben rechts im Bild ansehen – siehe Abschnitt 7 „WLAN und Handy-Hotspot“ |
+| Dashboard im Hotspot nicht unter der festen IP erreichbar | Hotspots haben ein eigenes Netz, die feste IP greift dort nicht – Adresse aus dem Monitor oder der Geräteliste des Hotspots nehmen |
 | Push kommt nicht an | Monitor zeigt `Push Telegram: FEHLER`: Token und Chat-ID prüfen (bei einer Gruppe mit Minus); dem Bot zuerst selbst eine Nachricht schicken bzw. `/start` in der Gruppe; ohne Internet geht kein Push |
 | Ereignisse ohne Uhrzeit, nur „vor … min“ | Kameraknoten kommt nicht ins Internet (NTP) – Dashboard geht trotzdem |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
