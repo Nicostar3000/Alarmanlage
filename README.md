@@ -376,7 +376,7 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 - **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
 - **WLAN:** Oben rechts im Bild steht die Signalstärke. Reißt die Verbindung ab, steht der Grund unter „Ereignisse“ (z. B. `WLAN weg: Signal verloren (200)`), und der Kameraknoten verbindet sich selbst neu. Beim Handy-Hotspot 2,4 GHz einstellen – Details in der [Projektdokumentation](neu/projektdokumentation.md#wlan-und-handy-hotspot).
 - **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`.
-- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder.
+- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder und wechselt zurück auf „Live“, sobald der Stream frei ist. Steht dauernd „Einzelbilder“, hat oft ein anderes Gerät oder ein zweiter Tab das Dashboard offen.
 - Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
 | Adresse | Zweck |

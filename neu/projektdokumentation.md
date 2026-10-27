@@ -756,15 +756,27 @@ stehen bleibt:
    Strom.
 2. **Die Seite verbindet sich neu.** Sie liest den Stream selbst und merkt,
    wenn 5 s lang kein neues Bild kommt. Dann baut sie die Verbindung neu auf
-   – oben links steht kurz „Verbinde neu …“.
+   – oben links steht kurz „Verbinde neu …“. Klappt das zweimal nicht, zeigt
+   sie Einzelbilder und probiert alle 20 s, ob der Stream wieder geht; dann
+   steht oben links wieder „Live“.
 3. **Der Kameraknoten überwacht die Kamera.** Liefert sie dreimal in Folge
    kein Bild oder hängt ein Abruf länger als 15 s, startet er sich neu. Danach
    steht `Neustart (Kamera hing), Kamera auf Standard` unter „Ereignisse“.
    Die Alarmanlage selbst läuft auf dem Hauptknoten ungestört weiter.
 
+**Ruckeln bei kleinen Bildern:** Ein Bild geht in mehreren kleinen Paketen
+raus. Normalerweise wartet jedes Paket auf die Bestätigung des vorigen
+(Nagle-Algorithmus), und die schickt der Browser oft erst nach bis zu
+200 ms – dann kommen gerade kleine, stark komprimierte Bilder nur stockend
+an. Der Stream schaltet das ab (`TCP_NODELAY` in `stream.cpp`) und schickt
+Trennlinie und Kopf jedes Bildes in einem Stück.
+
 Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter bekommt
 nach etwa 12 s automatisch Einzelbilder – oben links steht dann
-„Einzelbilder“. Das ist langsamer, aber er sieht etwas.
+„Einzelbilder“. Das ist langsamer, aber er sieht etwas. Sobald der erste
+Browser das Dashboard schließt, wechselt der zweite innerhalb von 20 s auf
+„Live“. Steht bei euch dauernd „Einzelbilder“, hat oft noch ein anderes
+Handy oder ein zweiter Tab das Dashboard offen.
 
 ### WLAN und Handy-Hotspot
 
@@ -955,7 +967,7 @@ Code.
 | „Keine Antwort vom Hauptknoten“ beim Speichern | Der Befehl kommt nicht an: Kabel GPIO14 → D3 prüfen (diese Richtung braucht sonst nur die Freigabe aus dem Dashboard), oder auf dem ESP8266 läuft noch ein alter Sketch-Stand |
 | Beim Kompilieren: `streamStarten` nicht gefunden | `stream.cpp` fehlt im Ordner `kameraknoten` |
 | Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
-| Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser streamt schon, oder Port 81 wird im Netz blockiert |
+| Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser oder Tab streamt schon – schließen, nach spätestens 20 s kommt „Live“; sonst wird Port 81 im Netz blockiert |
 | Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |
 | Bild friert ein, oben links steht oft „Verbinde neu …“ | WLAN zu schwach oder gestört – Kamera näher an den Router, kleinere Auflösung; steht unter „Ereignisse“ `Kamera hing` oder `Unterspannung`, siehe Abschnitt 7 „Einfrieren“ |
 | Kamera fliegt aus dem WLAN bzw. Hotspot | Grund unter „Ereignisse“ (`WLAN weg: …`) und Signalstärke oben rechts im Bild ansehen – siehe Abschnitt 7 „WLAN und Handy-Hotspot“ |
