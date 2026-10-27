@@ -790,9 +790,18 @@ h1{font-size:20px;font-weight:600;margin:0}
 h2{font-size:15px;font-weight:600;margin:0 0 8px}
 .bildrahmen{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
 .bildrahmen img{width:100%;height:100%;object-fit:contain;display:block}
+.bildrahmen img:not([src]){visibility:hidden}
 .marke{position:absolute;top:8px;left:8px;font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff}
 .marke.rechts{left:auto;right:8px}
 .marke:empty{display:none}
+.ruhe{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;text-align:center;color:var(--leise)}
+.ruhe[hidden]{display:none}
+.leiste{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.umschalter{display:flex;border:1px solid var(--rand);border-radius:8px;overflow:hidden}
+.umschalter button,button.zweit{background:var(--feld);font-weight:500;padding:8px 12px}
+.umschalter button{border-radius:0}
+.umschalter button.aktiv{background:var(--blau);font-weight:600}
+button.zweit{border:1px solid var(--rand)}
 .karte{background:var(--karte);border-radius:12px;padding:16px;margin-top:12px}
 .status{font-weight:600;padding:4px 12px;border-radius:999px;font-size:14px;white-space:nowrap}
 .scharf{background:#2d4a2d;color:#9fe1a0}
@@ -823,7 +832,13 @@ details button{width:100%;margin-top:10px}
 .warnung{color:#ffb340}
 </style></head><body><main>
 <header><h1>Alarmanlage</h1><span id="status" class="status weg">...</span></header>
-<div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke">...</span><span id="wlan" class="marke rechts"></span></div>
+<div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke"></span><span id="wlan" class="marke rechts"></span>
+  <div id="ruhe" class="ruhe">Kamera aus &ndash; geht beim Klingeln von selbst an<button type="button" id="ansehenKnopf">Jetzt ansehen</button></div>
+</div>
+<div class="leiste">
+  <div class="umschalter"><button type="button" id="artLive">Live</button><button type="button" id="artEinzel">Einzelbilder</button></div>
+  <button type="button" id="anKnopf" class="zweit">Bild an</button>
+</div>
 <div class="karte">
   <div id="klingelbox"></div>
   <form id="freiform">
@@ -866,15 +881,21 @@ details button{width:100%;margin-top:10px}
 <script>
 const $=id=>document.getElementById(id);
 
-// Live-Bild vom Stream auf Port 81. Die Seite liest den Stream selbst, statt
-// ihn dem <img> zu ueberlassen: Reisst er ab oder kommt 5 s lang kein neues
-// Bild, verbindet sie sich neu, statt auf einem eingefrorenen Bild stehen
-// zu bleiben. Bringen zwei Versuche in Folge kein einziges Bild - etwa weil
-// schon ein anderer Browser streamt oder die Kamera gerade neu startet -,
-// holt sie Einzelbilder, das naechste immer erst, wenn das vorige da ist,
-// und probiert alle 20 s, ob der Stream wieder geht.
+// Kamerabild. Es ist aus, bis es klingelt oder Alarm ist - dann geht es von
+// selbst an und danach wieder aus. Von Hand eingeschaltet ("Jetzt ansehen",
+// "Bild an") bleibt es an, bis man es ausschaltet.
+//
+// Zwei Arten, umschaltbar und im Browser gemerkt:
+//  - Live: Die Seite liest den Stream auf Port 81 selbst. Reisst er ab oder
+//    kommt 5 s lang kein neues Bild, verbindet sie sich neu. Bringen zwei
+//    Versuche in Folge kein Bild - etwa weil schon ein anderer Browser
+//    streamt -, holt sie Einzelbilder und probiert alle 20 s den Stream.
+//  - Einzelbilder: das naechste Bild, sobald das vorige da ist. Bei
+//    schwachem WLAN oft fluessiger als der Stream.
 const bild=$('bild'),modus=$('modus');
+let art='live',an=false,vonSelbst=false,lauf=0;   // lauf zaehlt jedes An/Aus - alte Schleifen hoeren dann auf
 let abbruch=null,lebenszeichen=0,bilder=0,einzeln=false;
+try{art=localStorage.getItem('bildart')||'live';}catch(e){}
 function zeigeBild(daten){
   const alt=bild.src;
   einzeln=false;
@@ -884,7 +905,7 @@ function zeigeBild(daten){
 }
 function kopfEnde(a){for(let i=0;i+3<a.length;i++)if(a[i]==13&&a[i+1]==10&&a[i+2]==13&&a[i+3]==10)return i;return -1;}
 // Jedes Bild kommt als "Content-Length: n", Leerzeile, dann n Bytes JPEG
-async function live(){
+async function live(meinLauf){
   abbruch=new AbortController();lebenszeichen=Date.now();
   const r=await fetch('http://'+location.hostname+':81/stream',{signal:abbruch.signal});
   const leser=r.body.getReader();
@@ -899,17 +920,19 @@ async function live(){
         const m=/Content-Length: *(\d+)/i.exec(new TextDecoder().decode(puf.subarray(0,e)));
         puf=puf.subarray(e+4);laenge=m?+m[1]:-1;
       }else if(puf.length>=laenge){
+        if(meinLauf!==lauf)return;
         zeigeBild(puf.slice(0,laenge));puf=puf.subarray(laenge);laenge=-1;
       }else break;
     }
   }
 }
 setInterval(()=>{if(abbruch&&Date.now()-lebenszeichen>5000)abbruch.abort();},1000);
-async function liveHalten(){
+async function liveHalten(meinLauf){
   let leer=0;   // Versuche in Folge ohne ein einziges Bild
-  for(;;){
+  while(meinLauf===lauf){
     const vorher=bilder;
-    try{await live();}catch(e){}
+    try{await live(meinLauf);}catch(e){}
+    if(meinLauf!==lauf)return;
     leer=bilder>vorher?0:leer+1;
     if(leer>=2&&!einzeln){einzeln=true;modus.textContent='Einzelbilder';einzelbild();}
     else if(!einzeln)modus.textContent='Verbinde neu ...';
@@ -917,9 +940,35 @@ async function liveHalten(){
   }
 }
 function einzelbild(){if(einzeln)bild.src='/capture?t='+Date.now();}
-bild.onload=()=>{if(einzeln)setTimeout(einzelbild,300);};
-bild.onerror=()=>{if(einzeln)setTimeout(einzelbild,2000);};
-liveHalten();
+bild.onload=()=>{if(einzeln)setTimeout(einzelbild,50);};
+bild.onerror=()=>{if(einzeln)setTimeout(einzelbild,1000);};
+
+function bildAn(selbst){
+  if(an)return;
+  an=true;vonSelbst=selbst;lauf++;
+  $('ruhe').hidden=true;$('anKnopf').textContent='Bild aus';
+  if(art==='live'){modus.textContent='Verbinde ...';liveHalten(lauf);}
+  else{einzeln=true;modus.textContent='Einzelbilder';einzelbild();}
+}
+function bildAus(){
+  an=false;einzeln=false;lauf++;
+  if(abbruch)abbruch.abort();
+  if(bild.src.startsWith('blob:'))URL.revokeObjectURL(bild.src);
+  bild.removeAttribute('src');modus.textContent='';
+  $('ruhe').hidden=false;$('anKnopf').textContent='Bild an';
+}
+function artWaehlen(neu){
+  art=neu;
+  try{localStorage.setItem('bildart',art);}catch(e){}
+  $('artLive').className=art==='live'?'aktiv':'';
+  $('artEinzel').className=art==='einzel'?'aktiv':'';
+  if(an){const s=vonSelbst;bildAus();bildAn(s);}
+}
+$('artLive').onclick=()=>artWaehlen('live');
+$('artEinzel').onclick=()=>artWaehlen('einzel');
+$('anKnopf').onclick=()=>{if(an)bildAus();else bildAn(false);};
+$('ansehenKnopf').onclick=()=>bildAn(false);
+artWaehlen(art==='einzel'?'einzel':'live');
 
 // Zustand, Klingel und Ereignisse
 const namen=['Scharf','Freigegeben','ALARM'],klassen=['scharf','frei','alarm'];
@@ -929,9 +978,16 @@ function wann(e){
   const v=e.vor;
   return v<60?'vor '+v+' s':v<3600?'vor '+Math.floor(v/60)+' min':'vor '+Math.floor(v/3600)+' h';
 }
+let warAnlass=false;   // beim letzten Abruf: Klingel oder Alarm
 function status(){
   fetch('/status').then(r=>r.json()).then(d=>{
     const alarm=d.verbunden&&d.zustand==2;
+    // Bild beim Klingeln oder Alarm einschalten, danach wieder aus - aber
+    // nur, wenn es von selbst angegangen ist
+    const anlass=d.klingel||alarm;
+    if(anlass&&!warAnlass)bildAn(true);
+    if(!anlass&&warAnlass&&an&&vonSelbst)bildAus();
+    warAnlass=anlass;
     if(d.verbunden)zeige(namen[d.zustand]||'?',klassen[d.zustand]||'');
     else zeige('Keine Verbindung zur Anlage','weg');
     const k=$('knopf');
@@ -1014,13 +1070,16 @@ void handleRoot() {
   server.send_P(200, "text/html", SEITE);
 }
 
-// Einzelbild - fuer Browser, die nicht streamen koennen, und als Rueckfall
+// Einzelbild - fuer die Art "Einzelbilder" und als Rueckfall, wenn der
+// Stream nicht geht. Nagle aus wie beim Stream (siehe stream.cpp): Sonst
+// wartet das letzte Stueck jedes Bildes oft bis zu 200 ms auf den Browser.
 void handleCapture() {
   camera_fb_t *fb = bildHolen();
   if (!fb) {
     server.send(500, "text/plain", "Kein Bild");
     return;
   }
+  server.client().setNoDelay(true);
   server.sendHeader("Cache-Control", "no-store");
   server.setContentLength(fb->len);
   server.send(200, "image/jpeg", "");
