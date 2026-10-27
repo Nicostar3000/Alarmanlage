@@ -9,7 +9,7 @@
     - Freischalten bzw. Alarm ausschalten aus der Ferne ueber das Dashboard
     - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer, Test-Push
     - Ereignisliste (Klingel, Alarm, Freigabe, Verbindung)
-    - Push-Meldungen mit Foto ueber ntfy und/oder Telegram
+    - Push-Meldungen mit Foto ueber Telegram
 
   Der ESP32-CAM ist NICHT fuer den Alarm zustaendig. Die Alarmlogik liegt
   komplett im ESP8266, damit die Anlage auch ohne Router und Internet
@@ -48,7 +48,6 @@
 #include "esp_camera.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
@@ -56,8 +55,8 @@
 #include <esp_system.h>
 
 // ---------- Anpassen ----------
-// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW und die Push-Zugaenge stehen in
-// zugangsdaten.h - alle Geheimnisse an einer Stelle.
+// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW, TELEGRAM_TOKEN und TELEGRAM_CHAT
+// stehen in zugangsdaten.h - alle Geheimnisse an einer Stelle.
 #include "zugangsdaten.h"
 
 const char* MDNS_NAME     = "alarmanlage";  // Dashboard auch unter http://alarmanlage.local
@@ -72,18 +71,18 @@ const unsigned long PW_SPERRE_MS        = 60000;  // Sperre fuers Freischalten n
 const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 
-// Push-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
-// Hauptknoten nicht mehr erreichbar ist. Thema bzw. Token stehen in
-// zugangsdaten.h. Einrichtung siehe Projektdokumentation.
-const char* NTFY_SERVER = "https://ntfy.sh";
+// Telegram-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
+// Hauptknoten nicht mehr erreichbar ist. Einrichtung siehe Projektdokumentation.
 const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine Klingel-Meldung pro 15 s
 
 // Zeitzone fuer die Uhrzeit in Ereignisliste und Push (Deutschland, mit Sommerzeit)
 const char* ZEITZONE = "CET-1CEST,M3.5.0,M10.5.0/3";
 // ------------------------------
 
-const unsigned long IP_MELDEN_MS    = 10000;  // IP regelmaessig melden, falls der ESP8266 spaeter startet
-const unsigned long LINK_TIMEOUT_MS = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
+const unsigned long IP_MELDEN_MS     = 10000;  // IP regelmaessig melden, falls der ESP8266 spaeter startet
+const unsigned long LINK_TIMEOUT_MS  = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
+const unsigned long KAMERA_HAENGT_MS = 15000;  // so lange auf ein Bild warten = Kamera haengt
+const uint8_t       KAMERA_MAX_FEHLER = 3;     // so viele Bildabrufe in Folge ohne Bild = Kamera haengt
 
 // Pins
 const int PIN_KLINGEL = 15;   // Taster gegen GND
@@ -122,6 +121,17 @@ Preferences    einstellungen;
 // Dashboard stellt die Kamera aus loop() um. Die Sperre laesst immer nur
 // einen davon an die Kamera - siehe bildHolen() und kameraEinstellen().
 SemaphoreHandle_t kameraSperre = NULL;
+
+// Kamera-Waechter: bildHolen() zaehlt Abrufe ohne Bild in Folge und merkt
+// sich, seit wann es auf ein Bild wartet - siehe kameraUeberwachen().
+volatile uint8_t       kameraFehler   = 0;
+volatile unsigned long bildWartetSeit = 0;   // 0 = wartet gerade nicht
+
+// Ueberlebt ESP.restart(), damit nach einem Neustart durch den Waechter der
+// Grund in der Ereignisliste steht. Nach "Strom an" steht hier Zufall -
+// deshalb zaehlt nur genau diese Marke.
+RTC_NOINIT_ATTR uint32_t neustartMarke;
+const uint32_t MARKE_KAMERA_HING = 0x4B414D48;
 
 // Zustand der Anlage, wie ihn der Hauptknoten meldet
 uint8_t       anlagenZustand        = 0;      // 0 SCHARF, 1 FREI, 2 ALARM
@@ -186,8 +196,7 @@ QueueHandle_t pushWarteschlange = NULL;
 
 // Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop(). Die
 // Ereignisliste wird nur aus loop() heraus beschrieben.
-// Je Dienst: -1 = nicht eingerichtet, 0 = Fehler, 1 = gesendet
-struct PushErgebnis { uint8_t art; int8_t ntfy; int8_t telegram; };
+struct PushErgebnis { uint8_t art; bool gesendet; };
 QueueHandle_t pushErgebnisse = NULL;
 
 // ---------- Hilfsfunktionen ----------
@@ -199,21 +208,6 @@ void uhrzeitText(time_t t, char *ziel, size_t laenge) {
   struct tm zeit;
   localtime_r(&t, &zeit);
   strftime(ziel, laenge, "%H:%M", &zeit);
-}
-
-String urlKodiert(const char *text) {
-  String ergebnis;
-  for (const char *p = text; *p; p++) {
-    uint8_t c = (uint8_t)*p;
-    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-      ergebnis += (char)c;
-    } else {
-      char hex[4];
-      snprintf(hex, sizeof(hex), "%%%02X", c);
-      ergebnis += hex;
-    }
-  }
-  return ergebnis;
 }
 
 void ereignisMerken(const char *text) {
@@ -229,12 +223,32 @@ void ereignisMerken(const char *text) {
 
 // ---------- Kamera ----------
 // Ein Bild von der Kamera, aus jedem Task heraus. Zurueckgeben mit
-// esp_camera_fb_return(), sobald es verschickt ist.
+// esp_camera_fb_return(), sobald es verschickt ist. Zaehlt nebenbei fuer
+// kameraUeberwachen() mit, ob die Kamera noch Bilder liefert.
 camera_fb_t *bildHolen() {
-  xSemaphoreTake(kameraSperre, portMAX_DELAY);
+  if (xSemaphoreTake(kameraSperre, pdMS_TO_TICKS(KAMERA_HAENGT_MS)) != pdTRUE) return NULL;
+  bildWartetSeit = millis() | 1;   // nie 0 - 0 heisst "wartet gerade nicht"
   camera_fb_t *fb = esp_camera_fb_get();
+  bildWartetSeit = 0;
   xSemaphoreGive(kameraSperre);
+
+  if (fb)                                    kameraFehler = 0;
+  else if (kameraFehler < KAMERA_MAX_FEHLER) kameraFehler = kameraFehler + 1;
   return fb;
+}
+
+// Haengt die Kamera, hilft nur ein Neustart des Kameraknotens. Die
+// Alarmanlage selbst laeuft auf dem Hauptknoten ungestoert weiter. Nach dem
+// Neustart steht "Kamera hing" in der Ereignisliste.
+void kameraUeberwachen() {
+  unsigned long seit = bildWartetSeit;
+  bool haengt = seit && millis() - seit > KAMERA_HAENGT_MS;
+  if (!haengt && kameraFehler < KAMERA_MAX_FEHLER) return;
+
+  Serial.println("Kamera liefert keine Bilder mehr - Neustart");
+  neustartMarke = MARKE_KAMERA_HING;
+  delay(100);
+  ESP.restart();
 }
 
 void kameraEinstellen() {
@@ -246,7 +260,9 @@ void kameraEinstellen() {
   // Waehrend der Sensor umgestellt wird, holt kein anderer Task ein Bild.
   // Die Bildgroesse nur bei einer echten Aenderung setzen - dabei wird der
   // Sensor neu eingerichtet, das soll nicht bei jedem Regler-Schieben passieren.
-  xSemaphoreTake(kameraSperre, portMAX_DELAY);
+  // Haengt die Kamera, startet kameraUeberwachen() gleich neu; gespeichert
+  // ist die Einstellung dann schon und gilt nach dem Neustart.
+  if (xSemaphoreTake(kameraSperre, pdMS_TO_TICKS(KAMERA_HAENGT_MS)) != pdTRUE) return;
   if (s->status.framesize != AUFLOESUNGEN[aufloesung].groesse) {
     s->set_framesize(s, AUFLOESUNGEN[aufloesung].groesse);
   }
@@ -288,7 +304,10 @@ void einstellungenSpeichern() {
 // Warum der Kameraknoten zuletzt neu gestartet ist - NULL bei einem
 // normalen Start (Strom an, Reset-Taste, Upload).
 const char *absturzGrund() {
+  bool kameraHing = (neustartMarke == MARKE_KAMERA_HING);
+  neustartMarke = 0;
   switch (esp_reset_reason()) {
+    case ESP_RST_SW:       return kameraHing ? "Kamera hing" : NULL;
     case ESP_RST_PANIC:    return "Absturz";
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
@@ -348,10 +367,8 @@ bool kameraStarten() {
   return true;
 }
 
-// ---------- Push-Meldungen ----------
-bool ntfyAktiv()     { return NTFY_THEMA[0] != '\0'; }
-bool telegramAktiv() { return TELEGRAM_TOKEN[0] != '\0' && TELEGRAM_CHAT[0] != '\0'; }
-bool pushAktiv()     { return ntfyAktiv() || telegramAktiv(); }
+// ---------- Push-Meldungen (Telegram) ----------
+bool pushAktiv() { return TELEGRAM_TOKEN[0] != '\0' && TELEGRAM_CHAT[0] != '\0'; }
 
 // Aus loop() aufrufen - kehrt sofort zurueck, gesendet wird im Push-Task
 void pushAusloesen(PushArt art) {
@@ -360,30 +377,7 @@ void pushAusloesen(PushArt art) {
   xQueueSend(pushWarteschlange, &a, 0);   // Warteschlange voll: Meldung verwerfen statt warten
 }
 
-// ntfy: Mit Foto wird das Bild per PUT hochgeladen und der Text als Parameter
-// angehaengt, ohne Foto ist der Text der Inhalt. Antippen der Meldung
-// oeffnet das Dashboard (klappt im eigenen WLAN).
-bool ntfySenden(const char *titel, const char *text, const char *tags, uint8_t prio,
-                const uint8_t *bild, size_t bildLaenge) {
-  WiFiClientSecure client;
-  client.setInsecure();   // Zertifikat wird nicht geprueft - siehe "Grenzen" in der Doku
-  HTTPClient http;
-
-  String dashboard = String("http://") + WiFi.localIP().toString();
-  String url = String(NTFY_SERVER) + "/" + NTFY_THEMA +
-               "?title=" + urlKodiert(titel) + "&tags=" + tags + "&priority=" + String(prio) +
-               "&click=" + urlKodiert(dashboard.c_str());
-  if (bild) url += "&filename=bild.jpg&message=" + urlKodiert(text);
-
-  if (!http.begin(client, url)) return false;
-  http.setTimeout(15000);
-  int code = bild ? http.PUT((uint8_t *)bild, bildLaenge)
-                  : http.POST((uint8_t *)text, strlen(text));
-  http.end();
-  return code >= 200 && code < 300;
-}
-
-// Telegram: sendPhoto bzw. sendMessage als multipart/form-data
+// sendPhoto bzw. sendMessage als multipart/form-data
 bool telegramSenden(const char *titel, const char *text, const uint8_t *bild, size_t bildLaenge) {
   WiFiClientSecure client;
   client.setInsecure();   // Zertifikat wird nicht geprueft - siehe "Grenzen" in der Doku
@@ -431,11 +425,7 @@ void pushAufgabe(void *parameter) {
   for (;;) {
     if (xQueueReceive(pushWarteschlange, &art, portMAX_DELAY) != pdTRUE) continue;
 
-    PushErgebnis ergebnis;
-    ergebnis.art      = art;
-    ergebnis.ntfy     = ntfyAktiv() ? 0 : -1;
-    ergebnis.telegram = telegramAktiv() ? 0 : -1;
-
+    PushErgebnis ergebnis = { art, false };
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Push: kein WLAN - Meldung verworfen");
       xQueueSend(pushErgebnisse, &ergebnis, 0);
@@ -444,36 +434,28 @@ void pushAufgabe(void *parameter) {
 
     const char *titel;
     const char *text;
-    const char *tags;
-    uint8_t     prio;
-    bool        mitFoto;
+    bool        mitFoto = true;
     switch (art) {
-      case PUSH_KLINGEL:
-        titel = "Es hat geklingelt"; text = "Jemand steht vor der Tür.";
-        tags = "bell"; prio = 4; mitFoto = true;
-        break;
-      case PUSH_ALARM:
-        titel = "ALARM"; text = "Die Alarmanlage hat ausgelöst.";
-        tags = "rotating_light"; prio = 5; mitFoto = true;
-        break;
-      case PUSH_TEST:
-        titel = "Test"; text = "Push-Meldungen der Alarmanlage funktionieren.";
-        tags = "white_check_mark"; prio = 3; mitFoto = true;
-        break;
+      case PUSH_KLINGEL: titel = "Es hat geklingelt"; text = "Jemand steht vor der Tür.";                     break;
+      case PUSH_ALARM:   titel = "ALARM";             text = "Die Alarmanlage hat ausgelöst.";                break;
+      case PUSH_TEST:    titel = "Test";              text = "Push-Meldungen der Alarmanlage funktionieren."; break;
       default:
-        titel = "Alarmanlage nicht erreichbar"; text = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
-        tags = "warning"; prio = 4; mitFoto = false;
+        titel   = "Alarmanlage nicht erreichbar";
+        text    = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
+        mitFoto = false;
         break;
     }
 
-    char zeile[128];
+    // Uhrzeit und Link zum Dashboard anhaengen (der Link geht im eigenen WLAN)
+    char uhr[16] = "";
     if (zeitBekannt()) {
-      char uhr[8];
-      uhrzeitText(time(nullptr), uhr, sizeof(uhr));
-      snprintf(zeile, sizeof(zeile), "%s (%s Uhr)", text, uhr);
-    } else {
-      snprintf(zeile, sizeof(zeile), "%s", text);
+      char hhmm[8];
+      uhrzeitText(time(nullptr), hhmm, sizeof(hhmm));
+      snprintf(uhr, sizeof(uhr), " (%s Uhr)", hhmm);
     }
+    char zeile[192];
+    snprintf(zeile, sizeof(zeile), "%s%s\nDashboard: http://%s", text, uhr,
+             WiFi.localIP().toString().c_str());
 
     // Foto kopieren und den Kamerapuffer gleich zurueckgeben - das Hochladen
     // dauert, und so lange fehlte dem Live-Bild sonst ein Puffer.
@@ -491,14 +473,8 @@ void pushAufgabe(void *parameter) {
       }
     }
 
-    if (ergebnis.ntfy >= 0) {
-      ergebnis.ntfy = ntfySenden(titel, zeile, tags, prio, bild, bildLaenge) ? 1 : 0;
-      Serial.printf("Push ntfy: %s\n", ergebnis.ntfy ? "gesendet" : "FEHLER");
-    }
-    if (ergebnis.telegram >= 0) {
-      ergebnis.telegram = telegramSenden(titel, zeile, bild, bildLaenge) ? 1 : 0;
-      Serial.printf("Push Telegram: %s\n", ergebnis.telegram ? "gesendet" : "FEHLER");
-    }
+    ergebnis.gesendet = telegramSenden(titel, zeile, bild, bildLaenge);
+    Serial.printf("Push Telegram: %s\n", ergebnis.gesendet ? "gesendet" : "FEHLER");
     free(bild);
     xQueueSend(pushErgebnisse, &ergebnis, 0);
   }
@@ -510,16 +486,8 @@ void pushErgebnisseAuswerten() {
   if (!pushErgebnisse) return;
   PushErgebnis e;
   while (xQueueReceive(pushErgebnisse, &e, 0) == pdTRUE) {
-    bool fehler = (e.ntfy == 0 || e.telegram == 0);
-    if (e.art != PUSH_TEST && !fehler) continue;
-
-    char text[48];
-    snprintf(text, sizeof(text), "%s: %s%s%s",
-             e.art == PUSH_TEST ? "Test-Push" : "Push",
-             e.ntfy < 0 ? "" : (e.ntfy ? "ntfy ok" : "ntfy FEHLER"),
-             (e.ntfy >= 0 && e.telegram >= 0) ? ", " : "",
-             e.telegram < 0 ? "" : (e.telegram ? "Telegram ok" : "Telegram FEHLER"));
-    ereignisMerken(text);
+    if (e.art == PUSH_TEST) ereignisMerken(e.gesendet ? "Test-Push: Telegram ok" : "Test-Push: Telegram FEHLER");
+    else if (!e.gesendet)   ereignisMerken("Push: Telegram FEHLER");
   }
 }
 
@@ -639,9 +607,13 @@ void klingelBedienen() {
 }
 
 // ---------- WLAN ----------
-// Wartet bis zu 20 s auf das WLAN.
+// Wartet bis zu 20 s auf das WLAN. Energiesparen bleibt aus: Mit ihm legt
+// sich das Funkmodul zwischendurch schlafen, der Stream stockt und reisst
+// nach einer Weile ab - das Espressif-Beispiel "CameraWebServer" schaltet
+// es aus demselben Grund ab.
 bool wlanVerbinden() {
   WiFi.begin(WLAN_SSID, WLAN_PASSWORT);
+  WiFi.setSleep(false);
   Serial.print("Verbinde mit WLAN");
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
@@ -813,23 +785,62 @@ details button{width:100%;margin-top:10px}
 <script>
 const $=id=>document.getElementById(id);
 
-// Live-Bild vom Stream auf Port 81. Kommt nach 5 s kein Bild - etwa weil
-// schon ein anderer Browser streamt -, holt die Seite laufend Einzelbilder,
-// das naechste immer erst, wenn das vorige da ist.
+// Live-Bild vom Stream auf Port 81. Die Seite liest den Stream selbst, statt
+// ihn dem <img> zu ueberlassen: Reisst er ab oder kommt 5 s lang kein neues
+// Bild, verbindet sie sich neu, statt auf einem eingefrorenen Bild stehen
+// zu bleiben. Bringen zwei Versuche in Folge kein einziges Bild - etwa weil
+// schon ein anderer Browser streamt -, holt sie laufend Einzelbilder, das
+// naechste immer erst, wenn das vorige da ist.
 const bild=$('bild'),modus=$('modus');
-let standbild=false;
+let abbruch=null,lebenszeichen=0,bilder=0;
+function zeigeBild(daten){
+  const alt=bild.src;
+  bild.src=URL.createObjectURL(new Blob([daten],{type:'image/jpeg'}));
+  if(alt.startsWith('blob:'))URL.revokeObjectURL(alt);
+  lebenszeichen=Date.now();bilder++;modus.textContent='Live';
+}
+function kopfEnde(a){for(let i=0;i+3<a.length;i++)if(a[i]==13&&a[i+1]==10&&a[i+2]==13&&a[i+3]==10)return i;return -1;}
+// Jedes Bild kommt als "Content-Length: n", Leerzeile, dann n Bytes JPEG
+async function live(){
+  abbruch=new AbortController();lebenszeichen=Date.now();
+  const r=await fetch('http://'+location.hostname+':81/stream',{signal:abbruch.signal});
+  const leser=r.body.getReader();
+  let puf=new Uint8Array(0),laenge=-1;
+  for(;;){
+    const {done,value}=await leser.read();
+    if(done)return;
+    const neu=new Uint8Array(puf.length+value.length);neu.set(puf);neu.set(value,puf.length);puf=neu;
+    for(;;){
+      if(laenge<0){
+        const e=kopfEnde(puf);if(e<0)break;
+        const m=/Content-Length: *(\d+)/i.exec(new TextDecoder().decode(puf.subarray(0,e)));
+        puf=puf.subarray(e+4);laenge=m?+m[1]:-1;
+      }else if(puf.length>=laenge){
+        zeigeBild(puf.slice(0,laenge));puf=puf.subarray(laenge);laenge=-1;
+      }else break;
+    }
+  }
+}
+setInterval(()=>{if(abbruch&&Date.now()-lebenszeichen>5000)abbruch.abort();},1000);
+async function liveHalten(){
+  let leer=0;   // Versuche in Folge ohne ein einziges Bild
+  while(leer<2){
+    const vorher=bilder;
+    try{await live();}catch(e){}
+    leer=bilder>vorher?0:leer+1;
+    modus.textContent='Verbinde neu ...';
+    await new Promise(r=>setTimeout(r,1000));
+  }
+  abbruch=null;aufEinzelbilder();
+}
 function einzelbild(){bild.src='/capture?t='+Date.now();}
 function aufEinzelbilder(){
-  if(standbild)return;
-  standbild=true;modus.textContent='Einzelbilder';
+  modus.textContent='Einzelbilder';
   bild.onload=()=>setTimeout(einzelbild,300);
   bild.onerror=()=>setTimeout(einzelbild,2000);
   einzelbild();
 }
-bild.onerror=aufEinzelbilder;
-bild.src='http://'+location.hostname+':81/stream';
-modus.textContent='Live';
-setTimeout(()=>{if(!bild.naturalWidth)aufEinzelbilder();},5000);
+liveHalten();
 
 // Zustand, Klingel und Ereignisse
 const namen=['Scharf','Freigegeben','ALARM'],klassen=['scharf','frei','alarm'];
@@ -891,7 +902,7 @@ function anlageZeigen(a){
   if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - in zugangsdaten.h bei DASHBOARD_PW ändern!';
   $('anlageHinweis').textContent=h;
   if(a.bekannt){$('mind').value=a.mind;$('hoechst').value=a.hoechst;$('alarmd').value=a.alarm;}
-  $('pushinfo').textContent='ntfy: '+(a.ntfy?'eingerichtet':'aus')+' · Telegram: '+(a.telegram?'eingerichtet':'aus');
+  $('pushinfo').textContent='Telegram: '+(a.telegram?'eingerichtet':'aus - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen');
 }
 function anlageLaden(){fetch('/einstellungen').then(r=>r.json()).then(anlageZeigen).catch(()=>{});}
 $('anlage').addEventListener('toggle',()=>{if($('anlage').open)anlageLaden();});
@@ -1043,8 +1054,7 @@ void handleEinstellungen() {
                 ",\"mind\":" + String(anlageFreigabeS) +
                 ",\"hoechst\":" + String(anlageFreigabeMaxS) +
                 ",\"alarm\":" + String(anlageAlarmS) +
-                ",\"ntfy\":" + (ntfyAktiv() ? "true" : "false") +
-                ",\"telegram\":" + (telegramAktiv() ? "true" : "false") +
+                ",\"telegram\":" + (pushAktiv() ? "true" : "false") +
                 ",\"standardPw\":" + (strcmp(DASHBOARD_PW, "geheim") == 0 ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
@@ -1124,7 +1134,7 @@ void handlePin() {
 void handlePushTest() {
   if (!passwortPruefen()) return;
   if (!pushAktiv()) {
-    server.send(400, "text/plain", "Kein Push-Dienst eingerichtet - NTFY_THEMA bzw. TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen");
+    server.send(400, "text/plain", "Telegram ist nicht eingerichtet - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen");
     return;
   }
   pushAusloesen(PUSH_TEST);
@@ -1202,7 +1212,7 @@ void setup() {
     pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
     pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
     xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
-    Serial.printf("Push aktiv:%s%s\n", ntfyAktiv() ? " ntfy" : "", telegramAktiv() ? " Telegram" : "");
+    Serial.println("Push aktiv: Telegram");
   }
 
   if (grund) {
@@ -1223,4 +1233,5 @@ void loop() {
   verbindungUeberwachen();
   klingelBedienen();
   pushErgebnisseAuswerten();
+  kameraUeberwachen();
 }
