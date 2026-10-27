@@ -362,7 +362,7 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 
 | Bereich | Was er zeigt |
 |---|---|
-| **Live-Bild** | MJPEG-Stream von Port 81; Auflösung, Kompression und 180°-Drehung unter „Kamera“ einstellbar und gespeichert |
+| **Kamerabild** | aus, bis es **klingelt oder Alarm** ist – dann geht es von selbst an und danach wieder aus; „Jetzt ansehen“ schaltet es von Hand an. Umschalter **Live** (MJPEG-Stream von Port 81) / **Einzelbilder**, der Browser merkt sich die Wahl. Auflösung, Kompression und 180°-Drehung unter „Kamera“ |
 | **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
 | **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
 | **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung, Neustart nach Absturz oder Unterspannung |
@@ -372,7 +372,7 @@ PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
 nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
 Hauptknoten einschalten – dann gelten wieder die Startwerte.
 
-- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt.
+- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt. Ruckelt „Live“ trotzdem, auf **Einzelbilder** umschalten – bei schwachem WLAN oft flüssiger.
 - **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
 - **WLAN:** Oben rechts im Bild steht die Signalstärke. Reißt die Verbindung ab, steht der Grund unter „Ereignisse“ (z. B. `WLAN weg: Signal verloren (200)`), und der Kameraknoten verbindet sich selbst neu. Beim Handy-Hotspot 2,4 GHz einstellen – Details in der [Projektdokumentation](neu/projektdokumentation.md#wlan-und-handy-hotspot).
 - **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`.
