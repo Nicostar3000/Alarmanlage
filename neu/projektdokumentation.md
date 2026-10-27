@@ -634,7 +634,9 @@ manchen Android-Handys nicht – dann die IP nehmen.
 
 ### Schritt 15 – Gesamttest
 
-1. Dashboard zeigt das Live-Bild, oben links steht „Live“.
+1. Dashboard öffnen: Das Kamerabild ist aus. „Jetzt ansehen“ drücken →
+   oben links steht „Live“. Mit dem Umschalter unter dem Bild auf
+   „Einzelbilder“ und zurück wechseln.
 2. Zustandsanzeige stimmt mit dem überein, was der Hauptknoten im Monitor
    meldet. Löst du am Türrahmen den Alarm aus, springt sie auf ALARM.
    Ziehst du den Draht an GPIO13 ab, steht nach ein paar Sekunden „Keine
@@ -664,7 +666,15 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
 
 ### Was die Seite zeigt
 
-- **Live-Bild** – oben links steht „Live“.
+- **Kamerabild** – aus, bis es klingelt oder Alarm ist. Dann geht es von
+  selbst an und nach dem Klingeln (60 s, oder bis freigeschaltet wird) bzw.
+  dem Alarm wieder aus. „Jetzt ansehen“ oder „Bild an“ schaltet es von Hand
+  an; dann bleibt es an, bis man „Bild aus“ drückt. So läuft der Stream nur,
+  wenn jemand hinschaut – das entlastet WLAN und Kamera.
+- **Live / Einzelbilder** – Umschalter unter dem Bild, der Browser merkt
+  sich die Wahl. „Live“ ist der MJPEG-Stream; „Einzelbilder“ holt immer das
+  nächste Bild, sobald das vorige da ist. Bei schwachem WLAN oder Handy-Hotspot
+  läuft „Einzelbilder“ oft flüssiger. Oben links steht, was gerade läuft.
 - **Zustand** – Scharf, Freigegeben oder ALARM, alle 1,5 s aktualisiert. Der
   Hauptknoten meldet seinen Zustand alle 2 s; bleibt das 6 s lang aus, steht
   dort „Keine Verbindung zur Anlage“ statt eines veralteten Zustands.
@@ -968,7 +978,8 @@ Code.
 | Beim Kompilieren: `streamStarten` nicht gefunden | `stream.cpp` fehlt im Ordner `kameraknoten` |
 | Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser oder Tab streamt schon – schließen, nach spätestens 20 s kommt „Live“; sonst wird Port 81 im Netz blockiert |
-| Bild ruckelt | im Dashboard unter „Kamera“ kleinere Auflösung oder mehr Kompression |
+| Bild ruckelt | unter dem Bild auf „Einzelbilder“ umschalten; unter „Kamera“ kleinere Auflösung oder mehr Kompression; Signalstärke oben rechts prüfen |
+| Bild geht beim Klingeln nicht an | Das Dashboard muss offen sein – es merkt das Klingeln beim nächsten Abruf (alle 1,5 s). Bei geschlossenem Dashboard kommt nur die Telegram-Meldung mit Foto |
 | Bild friert ein, oben links steht oft „Verbinde neu …“ | WLAN zu schwach oder gestört – Kamera näher an den Router, kleinere Auflösung; steht unter „Ereignisse“ `Kamera hing` oder `Unterspannung`, siehe Abschnitt 7 „Einfrieren“ |
 | Kamera fliegt aus dem WLAN bzw. Hotspot | Grund unter „Ereignisse“ (`WLAN weg: …`) und Signalstärke oben rechts im Bild ansehen – siehe Abschnitt 7 „WLAN und Handy-Hotspot“ |
 | Dashboard im Hotspot nicht unter der festen IP erreichbar | Hotspots haben ein eigenes Netz, die feste IP greift dort nicht – Adresse aus dem Monitor oder der Geräteliste des Hotspots nehmen |
