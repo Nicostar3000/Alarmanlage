@@ -220,8 +220,8 @@ Die Gegenseite sollte glatt sein, der Schall muss zurückkommen.
    (Joe Young). Für den ESP32-CAM zusätzlich das Boardpaket „esp32".
 2. Im Ordner `kameraknoten` in `zugangsdaten.h` `WLAN_SSID`,
    `WLAN_PASSWORT` und `DASHBOARD_PW` prüfen. Für Push-Meldungen aufs Handy
-   zusätzlich `NTFY_THEMA` und/oder `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` –
-   Einrichtung in der Projektdokumentation, Abschnitt 7.
+   zusätzlich `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` – Einrichtung in der
+   Projektdokumentation, Abschnitt 7.
 3. Beide Sketches flashen (beim Hauptknoten vorher Buzzer-Kabel von RX
    abziehen). Board für den Kameraknoten: **AI Thinker ESP32-CAM**,
    Partition Scheme **Huge APP (3MB No OTA/1MB SPIFFS)**.

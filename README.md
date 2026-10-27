@@ -47,7 +47,7 @@ Freigeschaltet wird auf drei Wegen:
 | **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
 
 Dazu kommen ein **Ding-Dong** beim Klingeln, ein **Live-Bild** im Browser und
-**Push-Meldungen mit Foto** aufs Handy (ntfy und/oder Telegram), wenn jemand
+**Push-Meldungen mit Foto** aufs Handy (Telegram), wenn jemand
 klingelt oder der Alarm losgeht.
 
 > **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
@@ -181,7 +181,7 @@ flowchart LR
 
     HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
     WEB <-->|WLAN| BROWSER["💻 Browser"]
-    WEB -->|Internet| PUSH["📱 Push<br/>ntfy / Telegram"]
+    WEB -->|Internet| PUSH["📱 Push<br/>Telegram"]
 ```
 
 | Knoten | Aufgabe |
@@ -347,7 +347,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `NTFY_THEMA` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
+5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
@@ -373,8 +373,9 @@ nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
 Hauptknoten einschalten – dann gelten wieder die Startwerte.
 
 - **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt.
-- **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard`.
-- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt automatisch Einzelbilder.
+- **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
+- **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`.
+- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder.
 - Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
 | Adresse | Zweck |
@@ -385,29 +386,29 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 | `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
-| `/einstellungen` | geltende Zeiten und Push-Dienste (GET) |
+| `/einstellungen` | geltende Zeiten und ob Telegram eingerichtet ist (GET) |
 | `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
 
 ### 📱 Push-Meldungen
 
-Bei Klingel und Alarm kommt eine Meldung **mit Foto** aufs Handy, außerdem
-eine Warnung, wenn der Hauptknoten nicht mehr antwortet. Eingebaut sind zwei
-Dienste – einer reicht, beide gehen auch:
+Bei Klingel und Alarm schickt ein eigener **Telegram-Bot** eine Meldung
+**mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
+antwortet. Jede Meldung enthält den Link zum Dashboard (geht im eigenen WLAN).
 
-| Dienst | Einrichtung | In `zugangsdaten.h` |
-|---|---|---|
-| **ntfy** (empfohlen) | App installieren, ein Thema mit langem, zufälligem Namen abonnieren – kein Konto nötig | `NTFY_THEMA` |
-| **Telegram** | Bot bei `@BotFather` anlegen, eigene Chat-ID z. B. über `@userinfobot`, dem Bot einmal schreiben | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` |
+| Schritt | Was |
+|---|---|
+| 1 | In Telegram `@BotFather` öffnen, `/newbot` – am Ende kommt der **Token** → `TELEGRAM_TOKEN` |
+| 2 | Den neuen Bot öffnen und **Starten** drücken (oder eine Gruppe mit allen und dem Bot anlegen und dort `/start` schreiben) |
+| 3 | Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen – die Zahl bei `"chat":{"id":…}` ist die **Chat-ID** → `TELEGRAM_CHAT` |
 
 Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
-das Ergebnis je Dienst steht danach unter „Ereignisse“. Tippt man eine
-ntfy-Meldung an, öffnet sich das Dashboard (im eigenen WLAN).
+das Ergebnis steht danach unter „Ereignisse“.
 
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
 
-> ⚠️ Die echten Zugangsdaten (WLAN, Token, Thema) stehen in `zugangsdaten.h`
+> ⚠️ Die echten Zugangsdaten (WLAN, Telegram-Token) stehen in `zugangsdaten.h`
 > und liegen mit im Repo – das geht nur, solange es **privat** bleibt. Vor
 > einem Veröffentlichen die Datei entfernen und die Passwörter ändern.
 
@@ -441,7 +442,6 @@ Kameraknoten, in `zugangsdaten.h`:
 |---|:---:|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
 | `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
-| `NTFY_THEMA` | leer = aus | Push über ntfy |
 | `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
 
 Kameraknoten, in `kameraknoten.ino`:
