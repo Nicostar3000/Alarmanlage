@@ -12,13 +12,13 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
+#include "lwip/sockets.h"
 
 camera_fb_t *bildHolen();   // in kameraknoten.ino
 
 #define STREAM_GRENZE "alarmanlagebild"
 
-static const char *STREAM_TYP   = "multipart/x-mixed-replace;boundary=" STREAM_GRENZE;
-static const char *STREAM_TRENN = "\r\n--" STREAM_GRENZE "\r\n";
+static const char *STREAM_TYP = "multipart/x-mixed-replace;boundary=" STREAM_GRENZE;
 
 // Hoechstens 20 Bilder pro Sekunde. Bei kleiner Aufloesung liefert die
 // Kamera sonst so viele, dass WLAN und Prozessor dauernd voll ausgelastet
@@ -33,7 +33,14 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
 
-  char     kopf[80];
+  // Nagle-Algorithmus aus: Mit ihm wartet jedes kleine Paket auf die
+  // Bestaetigung des vorigen, und die schickt der Browser oft erst nach bis
+  // zu 200 ms. Dann kommen gerade kleine Bilder nur stockend an, obwohl die
+  // Kamera genug liefert.
+  int an = 1;
+  setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &an, sizeof(an));
+
+  char     kopf[128];
   uint32_t letztesBild = 0;
   while (true) {
     uint32_t seit = millis() - letztesBild;
@@ -45,11 +52,12 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
       res = ESP_FAIL;
       break;
     }
+    // Trennlinie und Kopf in einem Stueck, dann das Bild - so wenig
+    // einzelne Pakete wie moeglich
     int n = snprintf(kopf, sizeof(kopf),
-                     "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
+                     "\r\n--" STREAM_GRENZE "\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
                      (unsigned)fb->len);
-    res = httpd_resp_send_chunk(req, STREAM_TRENN, strlen(STREAM_TRENN));
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, kopf, n);
+    res = httpd_resp_send_chunk(req, kopf, n);
     if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len);
     esp_camera_fb_return(fb);
     if (res != ESP_OK) break;   // Browser hat die Seite geschlossen
