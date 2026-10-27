@@ -452,6 +452,7 @@ Kameraknoten, in `kameraknoten.ino`:
 | `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
 | `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
 | `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
+| `WLAN_SENDELEISTUNG` | 13 dBm | weniger = kleinere Stromspitzen, weniger `Neustart (Unterspannung)`, aber weniger Reichweite (ab Werk 19,5 dBm) |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
 
 ---

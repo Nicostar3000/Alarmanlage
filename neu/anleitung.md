@@ -283,9 +283,12 @@ Sketch-Stand. Den aktuellen `alarmanlage_hauptknoten.ino` flashen.
 **Kamerabild bleibt schwarz, `Camera probe failed`:** Flachbandkabel sitzt
 nicht richtig. Stecker vorsichtig öffnen, Kabel neu einschieben, schließen.
 
-**`Brownout detector was triggered`:** Die Spannung bricht ein. Anderes
-USB-Kabel, anderer Port, oder ein Elko mit 470–1000 µF zwischen `5V` und
-`GND` direkt am Board.
+**`Brownout detector was triggered` bzw. `Neustart (Unterspannung)`:** Die
+Spannung bricht ein. USB-Netzteil mit mindestens 1 A statt Laptop-Port,
+kürzeres Kabel, kurze Drähte vom Adapter zum ESP32-CAM, ein Elko mit
+470–1000 µF zwischen `5V` und `GND` direkt am Board, oder
+`WLAN_SENDELEISTUNG` im Kameraknoten eine Stufe senken – Details in der
+Projektdokumentation, Abschnitt 4.
 
 **Dashboard zeigt „Keine Verbindung zur Anlage“ oder Freischalten wirkt
 nicht:** Der Hauptknoten ist aus, die zwei Link-Drähte sind nicht
