@@ -37,7 +37,9 @@
   Board in der IDE: "AI Thinker ESP32-CAM"
   Partition Scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
   Keine zusaetzlichen Bibliotheken noetig - alles steckt im ESP32-Boardpaket.
-  Zum Sketch gehoert die Datei stream.cpp im selben Ordner (Live-Bild).
+  Zum Sketch gehoeren im selben Ordner:
+    stream.cpp      - Live-Bild
+    zugangsdaten.h  - WLAN, Dashboard-Passwort, Push
 
   Nicht zu verwechseln mit dem Espressif-Beispiel "CameraWebServer": Das
   zeigt nur das Kamerabild und spricht nicht mit dem Hauptknoten.
@@ -51,11 +53,13 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <time.h>
+#include <esp_system.h>
 
 // ---------- Anpassen ----------
-const char* WLAN_SSID     = "DEIN_WLAN";
-const char* WLAN_PASSWORT = "DEIN_WLAN_PASSWORT";
-const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten - lang waehlen, nicht "geheim" lassen
+// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW und die Push-Zugaenge stehen in
+// zugangsdaten.h - alle Geheimnisse an einer Stelle.
+#include "zugangsdaten.h"
+
 const char* MDNS_NAME     = "alarmanlage";  // Dashboard auch unter http://alarmanlage.local
 const unsigned long KLINGEL_ANZEIGE_MS  = 60000;  // Klingeln 60 s im Dashboard zeigen
 const uint8_t       PW_MAX_FEHLVERSUCHE = 5;      // falsche Passwoerter bis zur Sperre
@@ -69,12 +73,9 @@ const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 
 // Push-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
-// Hauptknoten nicht mehr erreichbar ist. Leer lassen = aus. Beide Dienste
-// gleichzeitig gehen auch. Einrichtung siehe Projektdokumentation.
-const char* NTFY_THEMA     = "";                 // z. B. "alarmanlage-k7x2q9wm" - wer den Namen kennt, liest mit
-const char* NTFY_SERVER    = "https://ntfy.sh";
-const char* TELEGRAM_TOKEN = "";                 // vom @BotFather, z. B. "123456789:AAH..."
-const char* TELEGRAM_CHAT  = "";                 // eigene Chat-ID, z. B. "123456789"
+// Hauptknoten nicht mehr erreichbar ist. Thema bzw. Token stehen in
+// zugangsdaten.h. Einrichtung siehe Projektdokumentation.
+const char* NTFY_SERVER = "https://ntfy.sh";
 const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine Klingel-Meldung pro 15 s
 
 // Zeitzone fuer die Uhrzeit in Ereignisliste und Push (Deutschland, mit Sommerzeit)
@@ -117,6 +118,11 @@ WebServer      server(80);
 HardwareSerial hauptLink(1);   // nicht "link" nennen - so heisst schon eine Systemfunktion
 Preferences    einstellungen;
 
+// Stream, Einzelbild und Push holen ihre Bilder aus verschiedenen Tasks, das
+// Dashboard stellt die Kamera aus loop() um. Die Sperre laesst immer nur
+// einen davon an die Kamera - siehe bildHolen() und kameraEinstellen().
+SemaphoreHandle_t kameraSperre = NULL;
+
 // Zustand der Anlage, wie ihn der Hauptknoten meldet
 uint8_t       anlagenZustand        = 0;      // 0 SCHARF, 1 FREI, 2 ALARM
 bool          zustandBekannt        = false;  // schon eine gueltige Meldung bekommen
@@ -141,10 +147,11 @@ uint8_t       pwFehlversuche = 0;
 bool          pwGesperrt     = false;
 unsigned long pwGesperrtSeit = 0;
 
-// Kamera-Einstellungen, werden im Flash gespeichert
+// Kamera-Einstellungen, werden im Flash gespeichert. 160 x 120 gibt es
+// absichtlich nicht mehr: Darauf ist niemand zu erkennen, und beim
+// Umstellen darauf ist die Kamera abgestuerzt.
 struct Aufloesung { framesize_t groesse; const char *name; };
 const Aufloesung AUFLOESUNGEN[] = {
-  { FRAMESIZE_QQVGA, "160 x 120" },
   { FRAMESIZE_QVGA,  "320 x 240" },
   { FRAMESIZE_CIF,   "400 x 296" },
   { FRAMESIZE_VGA,   "640 x 480" },
@@ -154,12 +161,13 @@ const Aufloesung AUFLOESUNGEN[] = {
   { FRAMESIZE_SXGA,  "1280 x 1024" },
   { FRAMESIZE_UXGA,  "1600 x 1200" },
 };
-const uint8_t AUFLOESUNG_ANZAHL   = sizeof(AUFLOESUNGEN) / sizeof(AUFLOESUNGEN[0]);
-const uint8_t AUFLOESUNG_STANDARD = 3;   // 640 x 480
-const uint8_t QUALITAET_STANDARD  = 12;  // JPEG: 10 = beste Qualitaet, 40 = kleinste Datei
+const uint8_t AUFLOESUNG_ANZAHL     = sizeof(AUFLOESUNGEN) / sizeof(AUFLOESUNGEN[0]);
+const uint8_t AUFLOESUNG_STANDARD   = 2;   // 640 x 480
+const uint8_t AUFLOESUNG_OHNE_PSRAM = 3;   // ohne PSRAM hoechstens 800 x 600
+const uint8_t QUALITAET_STANDARD    = 12;  // JPEG: 10 = beste Qualitaet, 40 = kleinste Datei
 
 uint8_t aufloesungMax = AUFLOESUNG_ANZAHL - 1;   // ohne PSRAM weniger, siehe kameraStarten()
-uint8_t aufloesung    = AUFLOESUNG_STANDARD;
+uint8_t aufloesung    = AUFLOESUNG_STANDARD;     // Stelle in AUFLOESUNGEN
 uint8_t qualitaet     = QUALITAET_STANDARD;
 bool    gedreht       = false;
 
@@ -220,33 +228,74 @@ void ereignisMerken(const char *text) {
 }
 
 // ---------- Kamera ----------
+// Ein Bild von der Kamera, aus jedem Task heraus. Zurueckgeben mit
+// esp_camera_fb_return(), sobald es verschickt ist.
+camera_fb_t *bildHolen() {
+  xSemaphoreTake(kameraSperre, portMAX_DELAY);
+  camera_fb_t *fb = esp_camera_fb_get();
+  xSemaphoreGive(kameraSperre);
+  return fb;
+}
+
 void kameraEinstellen() {
   if (aufloesung > aufloesungMax) aufloesung = aufloesungMax;
-  if (qualitaet < 10) qualitaet = 10;
-  if (qualitaet > 40) qualitaet = 40;
+  qualitaet = constrain(qualitaet, 10, 40);
 
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return;
-  s->set_framesize(s, AUFLOESUNGEN[aufloesung].groesse);
+  // Waehrend der Sensor umgestellt wird, holt kein anderer Task ein Bild.
+  // Die Bildgroesse nur bei einer echten Aenderung setzen - dabei wird der
+  // Sensor neu eingerichtet, das soll nicht bei jedem Regler-Schieben passieren.
+  xSemaphoreTake(kameraSperre, portMAX_DELAY);
+  if (s->status.framesize != AUFLOESUNGEN[aufloesung].groesse) {
+    s->set_framesize(s, AUFLOESUNGEN[aufloesung].groesse);
+  }
   s->set_quality(s, qualitaet);
   s->set_vflip(s, gedreht ? 1 : 0);     // 180 Grad = senkrecht und waagerecht spiegeln
   s->set_hmirror(s, gedreht ? 1 : 0);
+  xSemaphoreGive(kameraSperre);
 }
 
+void kameraStandard() {
+  aufloesung = AUFLOESUNG_STANDARD;
+  qualitaet  = QUALITAET_STANDARD;
+}
+
+// Gespeichert wird die Bildgroesse selbst, nicht ihre Stelle in der Liste -
+// so passt der Wert auch dann noch, wenn sich die Liste aendert. Eine
+// Groesse, die es nicht (mehr) gibt, wird zum Standard.
 void einstellungenLaden() {
   einstellungen.begin("kamera", false);
-  aufloesung = einstellungen.getUChar("aufloesung", AUFLOESUNG_STANDARD);
-  qualitaet  = einstellungen.getUChar("qualitaet", QUALITAET_STANDARD);
-  gedreht    = einstellungen.getBool("gedreht", false);
+  uint8_t groesse = einstellungen.getUChar("groesse", AUFLOESUNGEN[AUFLOESUNG_STANDARD].groesse);
+  qualitaet = einstellungen.getUChar("qualitaet", QUALITAET_STANDARD);
+  gedreht   = einstellungen.getBool("gedreht", false);
   einstellungen.end();
+
+  aufloesung = AUFLOESUNG_STANDARD;
+  for (uint8_t i = 0; i < AUFLOESUNG_ANZAHL; i++) {
+    if (AUFLOESUNGEN[i].groesse == groesse) aufloesung = i;
+  }
 }
 
 void einstellungenSpeichern() {
   einstellungen.begin("kamera", false);
-  einstellungen.putUChar("aufloesung", aufloesung);
+  einstellungen.putUChar("groesse", AUFLOESUNGEN[aufloesung].groesse);
   einstellungen.putUChar("qualitaet", qualitaet);
   einstellungen.putBool("gedreht", gedreht);
   einstellungen.end();
+}
+
+// Warum der Kameraknoten zuletzt neu gestartet ist - NULL bei einem
+// normalen Start (Strom an, Reset-Taste, Upload).
+const char *absturzGrund() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_PANIC:    return "Absturz";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      return "Watchdog";
+    case ESP_RST_BROWNOUT: return "Unterspannung";
+    default:               return NULL;
+  }
 }
 
 bool kameraStarten() {
@@ -287,7 +336,7 @@ bool kameraStarten() {
     config.fb_count     = 1;
     config.fb_location  = CAMERA_FB_IN_DRAM;
     config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
-    aufloesungMax       = 4;                       // ohne PSRAM hoechstens 800 x 600
+    aufloesungMax       = AUFLOESUNG_OHNE_PSRAM;
   }
 
   esp_err_t err = esp_camera_init(&config);
@@ -300,9 +349,9 @@ bool kameraStarten() {
 }
 
 // ---------- Push-Meldungen ----------
-bool pushAktiv() {
-  return NTFY_THEMA[0] || (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]);
-}
+bool ntfyAktiv()     { return NTFY_THEMA[0] != '\0'; }
+bool telegramAktiv() { return TELEGRAM_TOKEN[0] != '\0' && TELEGRAM_CHAT[0] != '\0'; }
+bool pushAktiv()     { return ntfyAktiv() || telegramAktiv(); }
 
 // Aus loop() aufrufen - kehrt sofort zurueck, gesendet wird im Push-Task
 void pushAusloesen(PushArt art) {
@@ -312,15 +361,18 @@ void pushAusloesen(PushArt art) {
 }
 
 // ntfy: Mit Foto wird das Bild per PUT hochgeladen und der Text als Parameter
-// angehaengt, ohne Foto ist der Text der Inhalt.
+// angehaengt, ohne Foto ist der Text der Inhalt. Antippen der Meldung
+// oeffnet das Dashboard (klappt im eigenen WLAN).
 bool ntfySenden(const char *titel, const char *text, const char *tags, uint8_t prio,
                 const uint8_t *bild, size_t bildLaenge) {
   WiFiClientSecure client;
   client.setInsecure();   // Zertifikat wird nicht geprueft - siehe "Grenzen" in der Doku
   HTTPClient http;
 
+  String dashboard = String("http://") + WiFi.localIP().toString();
   String url = String(NTFY_SERVER) + "/" + NTFY_THEMA +
-               "?title=" + urlKodiert(titel) + "&tags=" + tags + "&priority=" + String(prio);
+               "?title=" + urlKodiert(titel) + "&tags=" + tags + "&priority=" + String(prio) +
+               "&click=" + urlKodiert(dashboard.c_str());
   if (bild) url += "&filename=bild.jpg&message=" + urlKodiert(text);
 
   if (!http.begin(client, url)) return false;
@@ -381,8 +433,8 @@ void pushAufgabe(void *parameter) {
 
     PushErgebnis ergebnis;
     ergebnis.art      = art;
-    ergebnis.ntfy     = NTFY_THEMA[0] ? 0 : -1;
-    ergebnis.telegram = (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? 0 : -1;
+    ergebnis.ntfy     = ntfyAktiv() ? 0 : -1;
+    ergebnis.telegram = telegramAktiv() ? 0 : -1;
 
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Push: kein WLAN - Meldung verworfen");
@@ -428,7 +480,7 @@ void pushAufgabe(void *parameter) {
     uint8_t *bild = NULL;
     size_t   bildLaenge = 0;
     if (mitFoto) {
-      camera_fb_t *fb = esp_camera_fb_get();
+      camera_fb_t *fb = bildHolen();
       if (fb) {
         bild = (uint8_t *)(psramFound() ? ps_malloc(fb->len) : malloc(fb->len));
         if (bild) {
@@ -836,7 +888,7 @@ $('qual').oninput=()=>{$('qwert').textContent=$('qual').value;};
 // Anlage einstellen - alles hier braucht das Dashboard-Passwort
 function anlageZeigen(a){
   let h=a.bekannt?'':'Zeiten unbekannt - keine Verbindung zum Hauptknoten. ';
-  if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - im Sketch bei DASHBOARD_PW ändern!';
+  if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - in zugangsdaten.h bei DASHBOARD_PW ändern!';
   $('anlageHinweis').textContent=h;
   if(a.bekannt){$('mind').value=a.mind;$('hoechst').value=a.hoechst;$('alarmd').value=a.alarm;}
   $('pushinfo').textContent='ntfy: '+(a.ntfy?'eingerichtet':'aus')+' · Telegram: '+(a.telegram?'eingerichtet':'aus');
@@ -873,7 +925,7 @@ void handleRoot() {
 
 // Einzelbild - fuer Browser, die nicht streamen koennen, und als Rueckfall
 void handleCapture() {
-  camera_fb_t *fb = esp_camera_fb_get();
+  camera_fb_t *fb = bildHolen();
   if (!fb) {
     server.send(500, "text/plain", "Kein Bild");
     return;
@@ -921,7 +973,9 @@ bool passwortPruefen() {
       pwGesperrt     = true;
       pwGesperrtSeit = millis();
       pwFehlversuche = 0;
-      ereignisMerken("Dashboard-Passwort 60 s gesperrt");
+      char text[48];
+      snprintf(text, sizeof(text), "Dashboard-Passwort %lu s gesperrt", PW_SPERRE_MS / 1000);
+      ereignisMerken(text);
     }
     server.send(403, "text/plain", "Passwort falsch");
     return false;
@@ -989,8 +1043,8 @@ void handleEinstellungen() {
                 ",\"mind\":" + String(anlageFreigabeS) +
                 ",\"hoechst\":" + String(anlageFreigabeMaxS) +
                 ",\"alarm\":" + String(anlageAlarmS) +
-                ",\"ntfy\":" + (NTFY_THEMA[0] ? "true" : "false") +
-                ",\"telegram\":" + ((TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? "true" : "false") +
+                ",\"ntfy\":" + (ntfyAktiv() ? "true" : "false") +
+                ",\"telegram\":" + (telegramAktiv() ? "true" : "false") +
                 ",\"standardPw\":" + (strcmp(DASHBOARD_PW, "geheim") == 0 ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
@@ -1070,7 +1124,7 @@ void handlePin() {
 void handlePushTest() {
   if (!passwortPruefen()) return;
   if (!pushAktiv()) {
-    server.send(400, "text/plain", "Kein Push-Dienst eingerichtet - NTFY_THEMA bzw. TELEGRAM_TOKEN und TELEGRAM_CHAT im Sketch eintragen");
+    server.send(400, "text/plain", "Kein Push-Dienst eingerichtet - NTFY_THEMA bzw. TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen");
     return;
   }
   pushAusloesen(PUSH_TEST);
@@ -1109,8 +1163,17 @@ void setup() {
 
   pinMode(PIN_KLINGEL, INPUT_PULLUP);
   hauptLink.begin(9600, SERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX);
+  kameraSperre = xSemaphoreCreateMutex();
 
+  // Nach einem Absturz mit Standardbild starten. Hat eine Kamera-Einstellung
+  // den Absturz ausgeloest, wiederholt er sich sonst bei jedem Start.
   einstellungenLaden();
+  const char *grund = absturzGrund();
+  if (grund) {
+    Serial.printf("Letzter Neustart durch %s - Kamera auf Standard\n", grund);
+    kameraStandard();
+    einstellungenSpeichern();
+  }
   if (!kameraStarten()) {
     Serial.println("Kamera laesst sich nicht starten - Neustart in 5 s");
     delay(5000);
@@ -1139,11 +1202,16 @@ void setup() {
     pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
     pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
     xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
-    Serial.printf("Push aktiv:%s%s\n", NTFY_THEMA[0] ? " ntfy" : "",
-                  (TELEGRAM_TOKEN[0] && TELEGRAM_CHAT[0]) ? " Telegram" : "");
+    Serial.printf("Push aktiv:%s%s\n", ntfyAktiv() ? " ntfy" : "", telegramAktiv() ? " Telegram" : "");
   }
 
-  ereignisMerken("Kameraknoten gestartet");
+  if (grund) {
+    char text[48];
+    snprintf(text, sizeof(text), "Neustart (%s), Kamera auf Standard", grund);
+    ereignisMerken(text);
+  } else {
+    ereignisMerken("Kameraknoten gestartet");
+  }
   wlanBedienen();   // feste IP, Uhrzeit, Adresse anzeigen - sobald das WLAN steht
 }
 

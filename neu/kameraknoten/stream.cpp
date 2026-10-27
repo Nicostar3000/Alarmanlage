@@ -13,10 +13,17 @@
 #include "esp_camera.h"
 #include "esp_http_server.h"
 
+camera_fb_t *bildHolen();   // in kameraknoten.ino
+
 #define STREAM_GRENZE "alarmanlagebild"
 
 static const char *STREAM_TYP   = "multipart/x-mixed-replace;boundary=" STREAM_GRENZE;
 static const char *STREAM_TRENN = "\r\n--" STREAM_GRENZE "\r\n";
+
+// Hoechstens 20 Bilder pro Sekunde. Bei kleiner Aufloesung liefert die
+// Kamera sonst so viele, dass WLAN und Prozessor dauernd voll ausgelastet
+// sind - fluessiger sieht es dadurch nicht aus, es kostet nur Strom.
+static const uint32_t STREAM_MIN_ABSTAND_MS = 50;
 
 static httpd_handle_t streamServer = NULL;
 
@@ -26,9 +33,14 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
 
-  char kopf[80];
+  char     kopf[80];
+  uint32_t letztesBild = 0;
   while (true) {
-    camera_fb_t *fb = esp_camera_fb_get();
+    uint32_t seit = millis() - letztesBild;
+    if (seit < STREAM_MIN_ABSTAND_MS) vTaskDelay(pdMS_TO_TICKS(STREAM_MIN_ABSTAND_MS - seit));
+    letztesBild = millis();
+
+    camera_fb_t *fb = bildHolen();
     if (!fb) {
       res = ESP_FAIL;
       break;
