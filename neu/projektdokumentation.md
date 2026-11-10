@@ -703,9 +703,7 @@ Hier lässt sich ändern, was sonst im Sketch des Hauptknotens stünde:
   Mindestdauer, Alarm 5–600 s) und meldet zurück, was jetzt gilt.
 - **PIN am Tastenfeld** – zweimal eingeben, 4 bis 8 Zeichen aus 0–9 und A–D.
   Die alte PIN zeigt das Dashboard nie an; sie liegt nur im Hauptknoten.
-- **Test-Push senden** – schickt eine Probemeldung mit Foto über ntfy. Ob sie
-  angekommen ist, steht wenige Sekunden später unter „Ereignisse“:
-  `Test-Push: ntfy ok` oder `Test-Push: ntfy FEHLER (…)`.
+- **Push-Meldungen** – zeigt nur, ob ntfy eingerichtet ist.
 
 Alles hier braucht das Dashboard-Passwort und zählt zur selben Sperre wie
 das Freischalten. Steht `DASHBOARD_PW` noch auf `geheim`, warnt die Seite.
@@ -841,7 +839,6 @@ keine WLAN-Trennung, sondern ein Neustart – dann siehe „Absturz“ und
 | `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
 | `/zeiten` | Freigabe- und Alarmzeiten ändern (POST: `pw`, `mind`, `hoechst`, `alarm`) |
 | `/pin` | PIN am Tastenfeld ändern (POST: `pw`, `pin`) |
-| `/pushtest` | Test-Push senden (POST: `pw`) |
 
 Das Passwort geht per POST und landet so nicht in der Adresszeile oder im
 Browserverlauf.
@@ -873,11 +870,10 @@ an und ist für ein schnelles „Es klingelt“ der schlechteste Weg.
    einzige Geheimnis** – wer ihn kennt, liest mit. Also nicht einfach
    `alarmanlage` nehmen.
 
-Flashen, dann steht im Monitor `Push aktiv: ntfy, Thema …`. Zum Prüfen im
-Dashboard unter „Anlage einstellen“ auf **Test-Push senden** drücken – ein
-paar Sekunden später ist die Meldung mit Foto auf dem Handy, und unter
-„Ereignisse“ steht `Test-Push: ntfy ok`. Schlägt eine echte Meldung fehl,
-steht das ebenfalls dort, mit dem Fehlercode von ntfy.
+Flashen, dann steht im Monitor `Push aktiv: ntfy, Thema …`. Zum Prüfen
+einmal den Klingelknopf drücken – ein paar Sekunden später ist die Meldung
+mit Foto auf dem Handy, und im Monitor steht `Push ntfy: gesendet`. Schlägt
+eine Meldung fehl, steht das unter „Ereignisse“, mit dem Fehlercode von ntfy.
 
 Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
 nur die Meldungen kommen nicht an.

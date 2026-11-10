@@ -7,7 +7,7 @@
     - Live-Bild im Browser; Aufloesung und Kompression im Dashboard einstellbar
     - Klingelknopf: Ding-Dong am Hauptknoten, Meldung im Dashboard, Push
     - Freischalten bzw. Alarm ausschalten aus der Ferne ueber das Dashboard
-    - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer, Test-Push
+    - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer
     - Ereignisliste (Klingel, Alarm, Freigabe, Verbindung)
     - Push-Meldungen mit Foto ueber ntfy (App "ntfy" fuers Handy)
 
@@ -208,7 +208,7 @@ uint8_t  ereignisSchreib = 0;   // hier kommt das naechste hin
 // Push-Meldungen laufen in einem eigenen Task: Eine verschluesselte
 // Verbindung aufzubauen und ein Foto hochzuladen dauert ein paar Sekunden,
 // und so lange sollen Klingel, Dashboard und Verbindung nicht stehen.
-enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG, PUSH_TEST };
+enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG };
 QueueHandle_t pushWarteschlange = NULL;
 
 // Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop(). Die
@@ -464,10 +464,6 @@ void pushAufgabe(void *parameter) {
         titel = "ALARM"; text = "Die Alarmanlage hat ausgelöst.";
         tags = "rotating_light"; prio = 5;
         break;
-      case PUSH_TEST:
-        titel = "Test"; text = "Push-Meldungen der Alarmanlage funktionieren.";
-        tags = "white_check_mark"; prio = 3;
-        break;
       default:
         titel = "Alarmanlage nicht erreichbar";
         text  = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
@@ -510,21 +506,18 @@ void pushAufgabe(void *parameter) {
   }
 }
 
-// In loop(): Ergebnisse aus dem Push-Task in die Ereignisliste. Normale
-// Meldungen nur bei einem Fehler, den Test-Push immer.
+// In loop(): Ergebnisse aus dem Push-Task in die Ereignisliste - nur
+// Fehlschlaege, gesendete Meldungen stehen nur im Monitor.
 void pushErgebnisseAuswerten() {
   if (!pushErgebnisse) return;
   PushErgebnis e;
   while (xQueueReceive(pushErgebnisse, &e, 0) == pdTRUE) {
-    bool ok = pushOk(e.code);
-    if (e.art != PUSH_TEST && ok) continue;
+    if (pushOk(e.code)) continue;
 
     // Code 0 = kein WLAN, negativ = ntfy.sh nicht erreichbar, 429 = zu viele Meldungen
-    const char *was = e.art == PUSH_TEST ? "Test-Push" : "Push";
     char text[64];
-    if (ok)                snprintf(text, sizeof(text), "%s: ntfy ok", was);
-    else if (e.code == 0)  snprintf(text, sizeof(text), "%s: ntfy FEHLER (kein WLAN)", was);
-    else                   snprintf(text, sizeof(text), "%s: ntfy FEHLER (Code %d)", was, e.code);
+    if (e.code == 0) snprintf(text, sizeof(text), "Push: ntfy FEHLER (kein WLAN)");
+    else             snprintf(text, sizeof(text), "Push: ntfy FEHLER (Code %d)", e.code);
     ereignisMerken(text);
   }
 }
@@ -898,7 +891,6 @@ details button{width:100%;margin-top:10px}
   <button type="button" id="pinKnopf">PIN &auml;ndern</button>
   <h3>Push-Meldungen</h3>
   <div class="hinweis" id="pushinfo"></div>
-  <button type="button" id="pushKnopf">Test-Push senden</button>
   <div class="hinweis" id="meldung2"></div>
 </details></div>
 </main>
@@ -1086,7 +1078,6 @@ $('pinKnopf').onclick=()=>{
   if(!/^[0-9A-D]{4,8}$/.test(p)){$('meldung2').textContent='PIN: 4 bis 8 Zeichen, nur 0-9 und A-D.';return;}
   einstellen('/pin',{pin:p}).then(ok=>{if(ok){$('pin1').value='';$('pin2').value='';}});
 };
-$('pushKnopf').onclick=()=>einstellen('/pushtest',{});
 </script></body></html>
 )HTML";
 
@@ -1294,17 +1285,6 @@ void handlePin() {
   }
 }
 
-// POST: Test-Push ueber ntfy
-void handlePushTest() {
-  if (!passwortPruefen()) return;
-  if (!pushAktiv()) {
-    server.send(400, "text/plain", "ntfy ist nicht eingerichtet - NTFY_THEMA in zugangsdaten.h eintragen");
-    return;
-  }
-  pushAusloesen(PUSH_TEST);
-  server.send(200, "text/plain", "Test-Push wird gesendet - das Ergebnis steht gleich unter Ereignisse");
-}
-
 // GET: aktuelle Einstellungen. POST: aendern, anwenden, im Flash speichern.
 void handleKamera() {
   if (server.method() == HTTP_POST) {
@@ -1368,7 +1348,6 @@ void setup() {
   server.on("/einstellungen", HTTP_GET, handleEinstellungen);
   server.on("/zeiten", HTTP_POST, handleZeiten);
   server.on("/pin", HTTP_POST, handlePin);
-  server.on("/pushtest", HTTP_POST, handlePushTest);
   server.begin();
   streamStarten();
   Serial.println("Webserver laeuft");

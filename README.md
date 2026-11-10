@@ -366,7 +366,7 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 | **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
 | **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
 | **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung, Neustart nach Absturz oder Unterspannung |
-| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern, **Test-Push** senden |
+| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern |
 
 PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
 nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
@@ -388,7 +388,7 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
 | `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
-| `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
+| `/zeiten`, `/pin` | Zeiten ändern, PIN ändern (POST, mit `pw`) |
 
 ### 📱 Push-Meldungen
 
@@ -403,8 +403,8 @@ Kein Konto und kein Token nötig.
 | 2 | In der App **+** tippen und das Thema aus `NTFY_THEMA` in `zugangsdaten.h` abonnieren – mehrere Personen abonnieren dasselbe Thema |
 | 3 | Eigenes Thema? Langen, zufälligen Namen bei `NTFY_THEMA` eintragen – **wer den Namen kennt, liest mit** |
 
-Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
-das Ergebnis steht danach unter „Ereignisse“.
+Zum Prüfen einmal klingeln. Schlägt eine Meldung fehl, steht das mit
+Fehlercode unter „Ereignisse“.
 
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
