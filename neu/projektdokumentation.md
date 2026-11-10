@@ -183,8 +183,10 @@ Gegenmittel, in dieser Reihenfolge:
 4. Elko mit 470–1000 µF (mindestens 10 V) zwischen `5V` und `GND` direkt am
    Board – Minus-Streifen an GND
 5. WLAN-Sendeleistung senken: `WLAN_SENDELEISTUNG` in `kameraknoten.ino`.
-   Sie steht schon auf `WIFI_POWER_13dBm` statt der 19,5 dBm ab Werk; die
-   nächste Stufe ist `WIFI_POWER_11dBm`. Kostet Reichweite.
+   Sie steht auf `WIFI_POWER_19_5dBm`, der vollen Leistung ab Werk – das
+   Livebild braucht sie (siehe Abschnitt 7 „Flüssiges Bild“). Erst wenn
+   die Punkte 1–4 nicht reichen, stufenweise senken: `WIFI_POWER_17dBm`,
+   `_15dBm`, `_13dBm`. Das kostet Reichweite und Bildrate.
 
 Zum Prüfen mit dem Multimeter zwischen `5V` und `GND` am ESP32-CAM messen,
 während das Live-Bild läuft: ab 4,75 V passt es, unter 4,5 V reicht die
@@ -744,6 +746,23 @@ Mehr **Kompression** (Regler nach rechts) macht die Bilder kleiner und den
 Stream flüssiger, aber unschärfer. Bei schwachem WLAN zuerst die Auflösung
 senken.
 
+**Sendeleistung:** Das Livebild ist fast reiner Sendebetrieb – die Kamera
+schickt, der Browser empfängt. Mit weniger Sendeleistung kommt beim Router
+ein schwächeres Signal an, er handelt eine niedrigere Datenrate aus, und
+Pakete müssen öfter wiederholt werden. Das Bild ruckelt dann oder lädt gar
+nicht. Eine Zeit lang stand `WLAN_SENDELEISTUNG` auf 13 dBm (ein Viertel der
+Leistung), um Unterspannung zu vermeiden – genau ab da ruckelte das Bild.
+Jetzt steht sie wieder auf 19,5 dBm; Unterspannung behebt man an der
+Stromversorgung (Abschnitt 4).
+
+**Wie das Livebild angezeigt wird:** Das `<img>`-Element zeigt den
+MJPEG-Stream direkt an, Zerlegen und Dekodieren übernimmt der Browser. Das
+ist am schnellsten und kommt auch mit großen, langsam eintreffenden Bildern
+zurecht. Eine frühere Fassung hat den Stream per JavaScript selbst zerlegt
+und jedes Bild verworfen, das länger als 5 s brauchte – bei schwachem WLAN
+kam so nie ein Bild an. Oben links steht, wie viele Bilder pro Sekunde
+gerade ankommen, z. B. `Live · 8.5 B/s`.
+
 320 × 240 ist die kleinste Stufe. 160 × 120 gibt es nicht mehr: Darauf ist
 niemand zu erkennen, und beim Umstellen darauf ist die Kamera im Test
 abgestürzt. Der Stream schickt höchstens 20 Bilder pro Sekunde – bei kleiner
@@ -777,11 +796,13 @@ stehen bleibt:
    reißt nach einer Weile ab. Das Espressif-Beispiel `CameraWebServer`
    schaltet es aus demselben Grund ab. Der ESP32-CAM zieht dadurch etwas mehr
    Strom.
-2. **Die Seite verbindet sich neu.** Sie liest den Stream selbst und merkt,
-   wenn 5 s lang kein neues Bild kommt. Dann baut sie die Verbindung neu auf
-   – oben links steht kurz „Verbinde neu …“. Klappt das zweimal nicht, zeigt
-   sie Einzelbilder und probiert alle 20 s, ob der Stream wieder geht; dann
-   steht oben links wieder „Live“.
+2. **Die Seite verbindet sich neu.** Jeder Stream trägt eine Kennung
+   (`/stream?t=…`). Der Kameraknoten meldet unter `/status`, welcher Stream
+   gerade läuft und wie alt dessen letztes Bild ist. Kommt 8 s lang kein
+   Bild oder ist der Stream beendet, baut die Seite die Verbindung neu auf –
+   oben links steht kurz „Verbinde …“. Liegt der Tab im Hintergrund
+   (anderes Fenster, Handy gesperrt), beendet die Seite den Stream und
+   startet ihn wieder, sobald man hinschaut.
 3. **Der Kameraknoten überwacht die Kamera.** Liefert sie dreimal in Folge
    kein Bild oder hängt ein Abruf länger als 15 s, startet er sich neu. Danach
    steht `Neustart (Kamera hing), Kamera auf Standard` unter „Ereignisse“.
@@ -794,20 +815,21 @@ raus. Normalerweise wartet jedes Paket auf die Bestätigung des vorigen
 an. Der Stream schaltet das ab (`TCP_NODELAY` in `stream.cpp`) und schickt
 Trennlinie und Kopf jedes Bildes in einem Stück.
 
-Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter bekommt
-nach etwa 12 s automatisch Einzelbilder – oben links steht dann
-„Einzelbilder“. Das ist langsamer, aber er sieht etwas. Sobald der erste
-Browser das Dashboard schließt, wechselt der zweite innerhalb von 20 s auf
-„Live“. Steht bei euch dauernd „Einzelbilder“, hat oft noch ein anderes
-Handy oder ein zweiter Tab das Dashboard offen.
+Streamen kann immer nur **ein** Browser gleichzeitig. Ein zweiter merkt an
+der Kennung, dass ein anderer Stream läuft, und bekommt nach etwa 8 s
+automatisch Einzelbilder – oben links steht dann „Einzelbilder“. Das ist
+langsamer, aber er sieht etwas. Sobald der erste Browser das Dashboard
+schließt oder in den Hintergrund legt, wechselt der zweite innerhalb von
+etwa 20 s auf „Live“. Steht bei euch dauernd „Einzelbilder“, hat oft noch ein
+anderes Handy oder ein zweiter Tab das Dashboard offen.
 
 ### WLAN und Handy-Hotspot
 
 Oben rechts im Bild steht die Signalstärke, z. B. `WLAN mittel (-71 dBm)`.
 Ab etwa −75 dBm („schwach“) reißt die Verbindung leicht ab – die
 Leiterplatten-Antenne des ESP32-CAM ist klein. Der ESP32-CAM sendet mit
-reduzierter Leistung (`WLAN_SENDELEISTUNG`, siehe Abschnitt 4); steht dort
-oft „schwach“, eine Stufe höher stellen oder Router bzw. Handy näher legen.
+voller Leistung (`WLAN_SENDELEISTUNG`, siehe Abschnitt 4); steht dort oft
+„schwach“, Router bzw. Handy näher legen oder die Kamera anders ausrichten.
 
 Trennt das WLAN die Verbindung, steht der Grund unter „Ereignisse“, z. B.
 `WLAN weg: Signal verloren (200), zuletzt -79 dBm`, und sobald sie wieder
@@ -948,7 +970,7 @@ In `kameraknoten.ino`:
 | `PW_MAX_FEHLVERSUCHE` / `PW_SPERRE_MS` | falsche Passwörter bis zur Sperre und deren Dauer, Standard 5 und 60 s |
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
 | `FESTE_IP_NUTZEN` / `FESTE_IP` | feste Adresse fürs Dashboard; muss im Netz des WLANs liegen, sonst bleibt es bei der automatisch vergebenen |
-| `WLAN_SENDELEISTUNG` | Sendeleistung, Standard `WIFI_POWER_13dBm` (ab Werk 19,5 dBm); weniger = weniger Unterspannung, aber weniger Reichweite |
+| `WLAN_SENDELEISTUNG` | Sendeleistung, Standard `WIFI_POWER_19_5dBm` (volle Leistung, wie ab Werk); weniger = kleinere Stromspitzen, aber weniger Reichweite und ein ruckeligeres Livebild |
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
 | `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
 | `ZEITZONE` | für die Uhrzeit in Ereignissen und Push, Standard Deutschland |
@@ -989,6 +1011,7 @@ Dashboard ein, nicht im Code.
 | Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser oder Tab streamt schon – schließen, nach spätestens 20 s kommt „Live“; sonst wird Port 81 im Netz blockiert |
 | Bild ruckelt | unter dem Bild auf „Einzelbilder“ umschalten; unter „Kamera“ kleinere Auflösung oder mehr Kompression; Signalstärke oben rechts prüfen |
+| Livebild ruckelt stark oder lädt nicht | unter „Technik“ Bilder/s und WLAN-Stärke ansehen: unter −75 dBm Router näher; `WLAN_SENDELEISTUNG` muss auf `WIFI_POWER_19_5dBm` stehen; unter „Kamera“ Auflösung prüfen (über 800 × 600 wird es zäh) oder „Standardwerte“ drücken; anderen Tab bzw. anderes Handy mit offenem Dashboard schließen |
 | Bild zu dunkel, zu hell oder farbstichig | unter „Kamera“ Helligkeit, Belichtung oder Lichtsituation anpassen; nachts das Licht einschalten; „Standardwerte“ setzt alles zurück |
 | `Neustart (Unterspannung)`, seit das Licht an ist | Licht im Dashboard herunterdrehen oder ein kräftigeres Netzteil nehmen |
 | Bild geht beim Klingeln nicht an | Das Dashboard muss offen sein – es merkt das Klingeln beim nächsten Abruf (alle 1,5 s). Bei geschlossenem Dashboard kommt nur die ntfy-Meldung mit Foto |
