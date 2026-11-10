@@ -47,7 +47,7 @@ Freigeschaltet wird auf drei Wegen:
 | **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
 
 Dazu kommen ein **Ding-Dong** beim Klingeln, ein **Live-Bild** im Browser und
-**Push-Meldungen mit Foto** aufs Handy (App ntfy), wenn jemand
+**Push-Meldungen mit Foto** aufs Handy (Telegram), wenn jemand
 klingelt oder der Alarm losgeht.
 
 > **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
@@ -181,7 +181,7 @@ flowchart LR
 
     HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
     WEB <-->|WLAN| BROWSER["💻 Browser"]
-    WEB -->|Internet| PUSH["📱 Push<br/>ntfy"]
+    WEB -->|Internet| PUSH["📱 Push<br/>Telegram"]
 ```
 
 | Knoten | Aufgabe |
@@ -347,7 +347,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `NTFY_THEMA` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
+5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
@@ -362,13 +362,11 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 
 | Bereich | Was er zeigt |
 |---|---|
-| **Kamerabild** | aus, bis es **klingelt oder Alarm** ist – dann geht es von selbst an und danach wieder aus; „Jetzt ansehen“ schaltet es von Hand an. Umschalter **Live** (MJPEG-Stream von Port 81) / **Einzelbilder**, der Browser merkt sich die Wahl |
-| **Kamera** | Auflösung, Kompression, Helligkeit, Kontrast, Sättigung, Belichtung, Lichtsituation, **Licht** über die Blitz-LED, 180°-Drehung; **Foto speichern** und **Standardwerte**. Alles bleibt nach einem Neustart erhalten |
+| **Kamerabild** | aus, bis es **klingelt oder Alarm** ist – dann geht es von selbst an und danach wieder aus; „Jetzt ansehen“ schaltet es von Hand an. Umschalter **Live** (MJPEG-Stream von Port 81) / **Einzelbilder**, der Browser merkt sich die Wahl. Auflösung, Kompression und 180°-Drehung unter „Kamera“ |
 | **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
 | **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
 | **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung, Neustart nach Absturz oder Unterspannung |
-| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern |
-| **Technik** | Laufzeit, Bilder/s, freier RAM und PSRAM, WLAN-Stärke, Ergebnis der letzten Push-Meldung |
+| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern, **Test-Push** senden |
 
 PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
 nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
@@ -377,8 +375,7 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 - **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt. Ruckelt „Live“ trotzdem, auf **Einzelbilder** umschalten – bei schwachem WLAN oft flüssiger.
 - **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
 - **WLAN:** Oben rechts im Bild steht die Signalstärke. Reißt die Verbindung ab, steht der Grund unter „Ereignisse“ (z. B. `WLAN weg: Signal verloren (200)`), und der Kameraknoten verbindet sich selbst neu. Beim Handy-Hotspot 2,4 GHz einstellen – Details in der [Projektdokumentation](neu/projektdokumentation.md#wlan-und-handy-hotspot).
-- **Nach einem Absturz** startet die Kamera mit Standardwerten (640 × 480, Licht aus); unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`. Ist das WLAN 5 min am Stück weg, startet der Kameraknoten neu (`Neustart (WLAN weg)`).
-- **Licht:** Die Blitz-LED geht im Dashboard bis 60 % – mehr kann zusammen mit dem WLAN-Sender die Spannung einbrechen lassen (`LICHT_MAX_PROZENT`).
+- **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`.
 - Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder und wechselt zurück auf „Live“, sobald der Stream frei ist. Steht dauernd „Einzelbilder“, hat oft ein anderes Gerät oder ein zweiter Tab das Dashboard offen.
 - Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
@@ -387,33 +384,32 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 | `/` | Bedienseite |
 | `:81/stream` | Live-Bild (MJPEG) |
 | `/capture` | einzelnes JPEG |
-| `/status` | Zustand, Verbindung, Klingel, Ereignisse und Technik-Werte als JSON |
+| `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
-| `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
-| `/zeiten`, `/pin` | Zeiten ändern, PIN ändern (POST, mit `pw`) |
+| `/einstellungen` | geltende Zeiten und ob Telegram eingerichtet ist (GET) |
+| `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
 
 ### 📱 Push-Meldungen
 
-Bei Klingel und Alarm schickt der Kameraknoten über **ntfy** (`ntfy.sh`) eine
-Meldung **mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
-antwortet. Antippen der Meldung öffnet das Dashboard (geht im eigenen WLAN).
-Kein Konto und kein Token nötig.
+Bei Klingel und Alarm schickt ein eigener **Telegram-Bot** eine Meldung
+**mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
+antwortet. Jede Meldung enthält den Link zum Dashboard (geht im eigenen WLAN).
 
 | Schritt | Was |
 |---|---|
-| 1 | App **ntfy** aufs Handy laden (Android/iPhone, kostenlos) |
-| 2 | In der App **+** tippen und das Thema aus `NTFY_THEMA` in `zugangsdaten.h` abonnieren – mehrere Personen abonnieren dasselbe Thema |
-| 3 | Eigenes Thema? Langen, zufälligen Namen bei `NTFY_THEMA` eintragen – **wer den Namen kennt, liest mit** |
+| 1 | In Telegram `@BotFather` öffnen, `/newbot` – am Ende kommt der **Token** → `TELEGRAM_TOKEN` |
+| 2 | Den neuen Bot öffnen und **Starten** drücken (oder eine Gruppe mit allen und dem Bot anlegen und dort `/start` schreiben) |
+| 3 | Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen – die Zahl bei `"chat":{"id":…}` ist die **Chat-ID** → `TELEGRAM_CHAT` |
 
-Zum Prüfen einmal klingeln. Schlägt eine Meldung fehl, steht das mit
-Fehlercode unter „Ereignisse“.
+Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
+das Ergebnis steht danach unter „Ereignisse“.
 
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
 
-> ⚠️ Die echten Zugangsdaten (WLAN, ntfy-Thema) stehen in `zugangsdaten.h`
+> ⚠️ Die echten Zugangsdaten (WLAN, Telegram-Token) stehen in `zugangsdaten.h`
 > und liegen mit im Repo – das geht nur, solange es **privat** bleibt. Vor
 > einem Veröffentlichen die Datei entfernen und die Passwörter ändern.
 
@@ -447,7 +443,7 @@ Kameraknoten, in `zugangsdaten.h`:
 |---|:---:|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
 | `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
-| `NTFY_THEMA` | leer = aus | Push über ntfy – Thema in der App abonnieren |
+| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
 
 Kameraknoten, in `kameraknoten.ino`:
 
@@ -458,9 +454,6 @@ Kameraknoten, in `kameraknoten.ino`:
 | `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
 | `WLAN_SENDELEISTUNG` | 13 dBm | weniger = kleinere Stromspitzen, weniger `Neustart (Unterspannung)`, aber weniger Reichweite (ab Werk 19,5 dBm) |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
-| `XCLK_HZ` | 20 MHz | Kameratakt; bei Bildstreifen 16 MHz |
-| `LICHT_MAX_PROZENT` | 60 % | höchste Helligkeit der Blitz-LED |
-| `WLAN_NEUSTART_MS` | 5 min | so lange ganz ohne WLAN, dann Neustart |
 
 ---
 
@@ -470,7 +463,7 @@ Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
 
 - Das Dashboard läuft über **HTTP**. **Nicht per Portweiterleitung ins Internet freigeben** – für Zugriff von unterwegs WireGuard oder Tailscale nutzen.
 - Start-PIN und Dashboard-Passwort stehen im Klartext im Code bzw. in `zugangsdaten.h`.
-- Das Kamerabild sieht jeder im WLAN ohne Passwort, und die Kamera-Einstellungen kann jeder im WLAN ändern; geschützt sind Freischalten, PIN und Zeiten.
+- Das Kamerabild sieht jeder im WLAN ohne Passwort; geschützt ist nur das Freischalten.
 - Der Buzzer ist ein Signalgeber, keine Sirene.
 - Bei Stromausfall ist die Anlage aus.
 - Ultraschall reagiert auf Temperatur; die Grundlinie kann driften.

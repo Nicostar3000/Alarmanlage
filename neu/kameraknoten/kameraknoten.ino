@@ -1,216 +1,104 @@
-/* ===========================================================================
-   ALARMANLAGE - KAMERAKNOTEN
-   Lernfeld 7, Cyber-Physische Systeme
-   ---------------------------------------------------------------------------
-   Board:            AI Thinker ESP32-CAM
-   Partition Scheme: Huge APP (3MB No OTA/1MB SPIFFS)
-   PSRAM:            Enabled
-   Bibliotheken:     alle im Boardpaket "esp32 by Espressif Systems"
-                     enthalten, keine zusaetzliche Installation noetig
-   Dateien:          kameraknoten.ino  - dieses Programm
-                     stream.cpp        - Livebild auf Port 81
-                     zugangsdaten.h    - WLAN, Passwort, Push-Thema
-                     (alle drei im selben Ordner "kameraknoten")
-   ---------------------------------------------------------------------------
+/*
+  Alarmanlage - Kameraknoten
+  ESP32-CAM (AI-Thinker) mit Webdashboard, Live-Bild, Klingelknopf und
+  Push-Meldungen.
 
-   AUFGABE DES KNOTENS
+  Aufgaben:
+    - Live-Bild im Browser; Aufloesung und Kompression im Dashboard einstellbar
+    - Klingelknopf: Ding-Dong am Hauptknoten, Meldung im Dashboard, Push
+    - Freischalten bzw. Alarm ausschalten aus der Ferne ueber das Dashboard
+    - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer, Test-Push
+    - Ereignisliste (Klingel, Alarm, Freigabe, Verbindung)
+    - Push-Meldungen mit Foto ueber Telegram
 
-   Der Kameraknoten ist die Mensch-Maschine-Schnittstelle der Anlage:
+  Der ESP32-CAM ist NICHT fuer den Alarm zustaendig. Die Alarmlogik liegt
+  komplett im ESP8266, damit die Anlage auch ohne Router und Internet
+  weiterlaeuft. Dieses Board ist reiner Komfort.
 
-       SENSORIK          VERARBEITUNG             AKTORIK / AUSGABE
-       ---------------   ----------------------   --------------------------
-       OV2640-Kamera     ESP32 (zwei Kerne)       Webdashboard im Browser
-       Klingelknopf      zwei Webserver           Befehle an den Hauptknoten
-                         FreeRTOS-Tasks           Push-Meldung aufs Handy
-                         WLAN-Stack               Blitz-LED
+  Verbindung zum ESP8266 (zwei Draehte plus GND):
+    ESP32-CAM GPIO14 (TX) --> ESP8266 D3 (GPIO0, RX)
+    ESP32-CAM GPIO13 (RX) <-- ESP8266 D4 (GPIO2, TX)
+    GND beider Boards verbinden - an der Kamera NUR den GND neben 5V
 
-   Bewusste Entwurfsentscheidung: Dieser Knoten enthaelt KEINE Alarmlogik.
-   Er zeigt an, meldet und gibt Befehle weiter, mehr nicht. Faellt er aus,
-   ueberwacht und alarmiert die Anlage unveraendert weiter - nur Bild,
-   Fernfreigabe und Meldungen fehlen dann. Die sicherheitsrelevante
-   Funktion haengt damit nicht an der unzuverlaessigsten Komponente der
-   Kette, dem WLAN.
+  Protokoll (Textzeilen, 9600 Baud):
+    CAM -> ESP8266 : FREI                   Freigabe aus dem Dashboard
+                     KLINGEL                Klingelknopf wurde gedrueckt
+                     IP:x.x.x.x             Adresse des Dashboards, alle 10 s
+                     EINST?                 bitte Zeiten melden
+                     ZEITEN:min,max,alarm   neue Zeiten in Sekunden
+                     PIN:xxxx               neue PIN fuers Tastenfeld
+    ESP8266 -> CAM : Z:0/1/2                Zustand SCHARF/FREI/ALARM
+                     E:min,max,alarm        geltende Zeiten
+                     PIN:OK / PIN:FEHLER    Antwort auf PIN:xxxx
 
-   Funktionen:
-     - Livebild im Browser (MJPEG) oder laufend Einzelbilder, umschaltbar
-     - Bild geht beim Klingeln und bei Alarm von selbst an
-     - Freischalten bzw. Alarm ausschalten aus der Ferne, mit Passwort
-     - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer
-     - Kamera einstellen: Aufloesung, Kompression, Helligkeit, Kontrast,
-       Saettigung, Belichtung, Lichtsituation, Blitz-LED, Drehen
-     - Ereignisliste mit Uhrzeit (Klingel, Alarm, Freigabe, Verbindung)
-     - Push-Meldungen mit Foto ueber ntfy
-     - Selbstueberwachung: Kamera-Waechter, WLAN-Wiederverbindung,
-       Neustartgrund in der Ereignisliste
+  Die PIN kennt nur der Hauptknoten. Das Dashboard kann sie setzen, aber
+  nicht auslesen.
 
-   ---------------------------------------------------------------------------
-   WARUM EIN ZWEITES BOARD
+  Board in der IDE: "AI Thinker ESP32-CAM"
+  Partition Scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
+  Keine zusaetzlichen Bibliotheken noetig - alles steckt im ESP32-Boardpaket.
+  Zum Sketch gehoeren im selben Ordner:
+    stream.cpp      - Live-Bild
+    zugangsdaten.h  - WLAN, Dashboard-Passwort, Push
 
-   Der ESP8266 des Hauptknotens kann keine Kamera betreiben: Ihm fehlen die
-   parallele Kameraschnittstelle und der Arbeitsspeicher fuer Bildpuffer.
-   Ein einzelnes VGA-Bild belegt als JPEG schon mehrere zehn Kilobyte, der
-   ESP8266 hat insgesamt rund 40 kB freien Heap. Der ESP32-CAM bringt
-   dagegen eine eigene Kameraschnittstelle, zwei Prozessorkerne und 4 MB
-   PSRAM (externer Zusatzspeicher) mit.
-
-   ---------------------------------------------------------------------------
-   VERKABELUNG
-
-       Signal                       ESP32-CAM   verbunden mit
-       ---------------------------  ----------  --------------------------
-       Link RX                      GPIO13      ESP8266 D4 (TX)
-       Link TX                      GPIO14      ESP8266 D3 (RX)
-       Klingelknopf gegen GND       GPIO15      (interner Pull-up aktiv)
-       Blitz-LED (auf der Platine)  GPIO4      -
-       Masse                        GND         GND des ESP8266 - an der
-                                                Kamera NUR den GND neben 5V
-       Versorgung                   5V / GND    Netzteil, mindestens 1 A
-
-   Sende- und Empfangsleitung sind gekreuzt: Was der eine sendet, empfaengt
-   der andere. Die gemeinsame Masse ist zwingend, sonst fehlt den Pegeln der
-   Bezugspunkt, und die Uebertragung funktioniert nicht, obwohl beide
-   Boards fuer sich laufen.
-
-   ---------------------------------------------------------------------------
-   PROTOKOLL ZUM HAUPTKNOTEN (9600 Baud, 8N1, eine Nachricht je Zeile)
-
-       Richtung         Nachricht              Bedeutung
-       ---------------  ---------------------  ------------------------------
-       CAM -> ESP8266   FREI                   Freigabe aus dem Dashboard
-                        KLINGEL                Klingelknopf gedrueckt
-                        IP:x.x.x.x             Adresse des Dashboards, alle 10 s
-                        EINST?                 bitte Zeiten melden
-                        ZEITEN:min,max,alarm   neue Zeiten in Sekunden
-                        PIN:xxxx               neue PIN fuers Tastenfeld
-       ESP8266 -> CAM   Z:0 / Z:1 / Z:2        Zustand SCHARF/FREI/ALARM, alle 2 s
-                        E:min,max,alarm        geltende Zeiten
-                        PIN:OK / PIN:FEHLER    Antwort auf PIN:xxxx
-
-   Die PIN kennt nur der Hauptknoten. Das Dashboard kann sie setzen, aber
-   nicht auslesen.
-
-   ---------------------------------------------------------------------------
-   PUSH-MELDUNGEN UEBER NTFY
-
-   Bei Klingel und Alarm bekommt das Handy eine Meldung mit Foto, faellt der
-   Hauptknoten aus, eine Warnung als Text. Uebertragen wird ueber ntfy, einen
-   freien Benachrichtigungsdienst nach dem Prinzip Veroeffentlichen und
-   Abonnieren (publish/subscribe):
-
-       Kameraknoten  --HTTPS PUT/POST-->  ntfy.sh/<Thema>  -->  ntfy-App
-       (Herausgeber)                      (Vermittler)          (Abonnent)
-
-   Herausgeber und Abonnent kennen sich nicht, sie vereinbaren nur den
-   Namen des Themas. Es braucht kein Konto und keinen Schluessel - der
-   Themenname ist das einzige Geheimnis. Wer ihn kennt, liest mit.
-
-   Auf dem Handy: App "ntfy" installieren, auf "+" tippen, den Wert von
-   NTFY_THEMA aus zugangsdaten.h eintragen, Server ntfy.sh lassen,
-   abonnieren. Fertig.
-
-   ---------------------------------------------------------------------------
-   HINWEIS VOR DER ABGABE
-   In zugangsdaten.h stehen WLAN-Zugangsdaten, das Dashboard-Passwort und
-   das ntfy-Thema im Klartext. Vor einer Abgabe oder Veroeffentlichung
-   durch Platzhalter ersetzen. Deshalb liegen sie in einer eigenen Datei:
-   Alle Geheimnisse stehen an genau einer Stelle.
-   =========================================================================== */
+  Nicht zu verwechseln mit dem Espressif-Beispiel "CameraWebServer": Das
+  zeigt nur das Kamerabild und spricht nicht mit dem Hauptknoten.
+*/
 
 #include "esp_camera.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <time.h>
 #include <esp_system.h>
 
-// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW und NTFY_THEMA
+// ---------- Anpassen ----------
+// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW, TELEGRAM_TOKEN und TELEGRAM_CHAT
+// stehen in zugangsdaten.h - alle Geheimnisse an einer Stelle.
 #include "zugangsdaten.h"
 
-/* ---------------------------------------------------------------------------
-   KONFIGURATION
-   --------------------------------------------------------------------------- */
-
-const char* MDNS_NAME = "alarmanlage";   // Dashboard auch unter http://alarmanlage.local
-
-const unsigned long KLINGEL_ANZEIGE_MS  = 60000;  // Klingeln so lange im Dashboard zeigen
+const char* MDNS_NAME     = "alarmanlage";  // Dashboard auch unter http://alarmanlage.local
+const unsigned long KLINGEL_ANZEIGE_MS  = 60000;  // Klingeln 60 s im Dashboard zeigen
 const uint8_t       PW_MAX_FEHLVERSUCHE = 5;      // falsche Passwoerter bis zur Sperre
-const unsigned long PW_SPERRE_MS        = 60000;  // Sperre nach zu vielen Fehlversuchen
+const unsigned long PW_SPERRE_MS        = 60000;  // Sperre fuers Freischalten nach zu vielen Fehlversuchen
 
-/* Feste Adresse fuers Dashboard. Muss im Netz des WLANs liegen und darf von
-   keinem anderen Geraet benutzt werden. Router, Netzmaske und DNS holt sich
-   der Sketch selbst aus der automatischen Vergabe (DHCP). Passt die Adresse
-   nicht zum WLAN oder ist sie belegt, bleibt es bei der automatisch
-   vergebenen - die steht im seriellen Monitor.                              */
+// Feste Adresse fuers Dashboard. Muss im Netz deines WLANs liegen und darf
+// von keinem anderen Geraet benutzt werden. Router, Netzmaske und DNS holt
+// sich der Sketch selbst. Passt die Adresse nicht zum WLAN oder ist sie
+// belegt, bleibt es bei der automatisch vergebenen - die steht im Monitor.
 const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 
-/* WLAN-Sendeleistung. Weniger Leistung = kleinere Stromspitzen beim Senden
-   und damit weniger Neustarts durch Unterspannung (Brownout) - aber auch
-   weniger Reichweite. Ab Werk sendet der ESP32 mit WIFI_POWER_19_5dBm.
-   Weitere Stufen: WIFI_POWER_17dBm, _15dBm, _13dBm, _11dBm, _8_5dBm.
-   Zeigt das Dashboard "WLAN schwach", eine Stufe hoeher; kommt weiter
-   "Unterspannung", eine Stufe niedriger.
-   Zur Einordnung: dBm ist eine logarithmische Leistungsangabe bezogen auf
-   1 mW. 13 dBm sind 20 mW, 19,5 dBm rund 90 mW.                           */
+// WLAN-Sendeleistung. Weniger Leistung = kleinere Stromspitzen beim Senden
+// und damit weniger "Neustart (Unterspannung)" - aber auch weniger
+// Reichweite. Der ESP32 sendet ab Werk mit WIFI_POWER_19_5dBm.
+// Weitere Stufen: WIFI_POWER_17dBm, WIFI_POWER_15dBm, WIFI_POWER_13dBm,
+// WIFI_POWER_11dBm, WIFI_POWER_8_5dBm. Steht oben rechts im Bild "schwach",
+// eine Stufe hoeher; kommt weiter Unterspannung, eine Stufe niedriger.
 const wifi_power_t WLAN_SENDELEISTUNG = WIFI_POWER_13dBm;
 
-/* Push-Meldungen. Das Thema (NTFY_THEMA) steht in zugangsdaten.h, leer =
-   keine Meldungen.                                                         */
-const char* NTFY_SERVER = "https://ntfy.sh";
-const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;   // hoechstens eine Klingelmeldung je 15 s
+// Telegram-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
+// Hauptknoten nicht mehr erreichbar ist. Einrichtung siehe Projektdokumentation.
+const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine Klingel-Meldung pro 15 s
 
-// Zeitzone fuer die Uhrzeit (POSIX-Format: Mitteleuropa, mit Sommerzeit)
+// Zeitzone fuer die Uhrzeit in Ereignisliste und Push (Deutschland, mit Sommerzeit)
 const char* ZEITZONE = "CET-1CEST,M3.5.0,M10.5.0/3";
+// ------------------------------
 
-/* Takt fuer die Kamera (XCLK). Bei Bildstreifen oder Aussetzern auf
-   16000000 verringern - manche Nachbauten der Platine sind bei 20 MHz
-   grenzwertig.                                                             */
-const int XCLK_HZ = 20000000;
+const unsigned long IP_MELDEN_MS     = 10000;  // IP regelmaessig melden, falls der ESP8266 spaeter startet
+const unsigned long LINK_TIMEOUT_MS  = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
+const unsigned long KAMERA_HAENGT_MS = 15000;  // so lange auf ein Bild warten = Kamera haengt
+const uint8_t       KAMERA_MAX_FEHLER = 3;     // so viele Bildabrufe in Folge ohne Bild = Kamera haengt
+const unsigned long WLAN_NEU_MS      = 15000;  // ohne WLAN: so oft selbst einen neuen Verbindungsversuch starten
 
-/* Blitz-LED. Die weisse LED zieht bei voller Helligkeit ueber 100 mA aus
-   der 5-V-Versorgung. Zusammen mit den Stromspitzen des WLAN-Senders kann
-   das die Spannung so weit einbrechen lassen, dass der ESP32 neu startet.
-   Deshalb ist die Helligkeit im Dashboard begrenzt. Mit kraeftigem
-   Netzteil darf der Wert auf 100.                                          */
-const uint8_t LICHT_MAX_PROZENT = 60;
+// Pins
+const int PIN_KLINGEL = 15;   // Taster gegen GND
+const int PIN_LINK_TX = 14;   // zum ESP8266
+const int PIN_LINK_RX = 13;   // vom ESP8266
 
-const unsigned long WLAN_NEUSTART_MS = 300000;   // so lange ganz ohne WLAN, dann Neustart (5 min)
-
-/* ---------------------------------------------------------------------------
-   INTERNE ZEITEN
-   --------------------------------------------------------------------------- */
-
-const unsigned long IP_MELDEN_MS      = 10000;  // IP regelmaessig melden, falls der ESP8266 spaeter startet
-const unsigned long LINK_TIMEOUT_MS   = 6000;   // so lange keine Zustandsmeldung (kommt alle 2 s) = Hauptknoten weg
-const unsigned long KAMERA_HAENGT_MS  = 15000;  // so lange auf ein Bild warten = Kamera haengt
-const uint8_t       KAMERA_MAX_FEHLER = 3;      // so viele Bildabrufe in Folge ohne Bild = Kamera haengt
-const unsigned long WLAN_NEU_MS       = 15000;  // ohne WLAN: so oft selbst einen Verbindungsversuch starten
-const unsigned long ANTWORT_WARTEN_MS = 1500;   // so lange auf eine Antwort des Hauptknotens warten
-const unsigned long DIAGNOSE_MS       = 30000;  // Diagnosezeile im seriellen Monitor
-
-/* ---------------------------------------------------------------------------
-   PINBELEGUNG
-   --------------------------------------------------------------------------- */
-
-const int PIN_KLINGEL = 15;   // Taster gegen GND, interner Pull-up aktiv
-const int PIN_LINK_TX = 14;   // zum ESP8266 D3
-const int PIN_LINK_RX = 13;   // vom ESP8266 D4
-const int PIN_BLITZ   = 4;    // weisse Leistungs-LED auf der Platine
-
-/* PWM-Kanal fuer die Blitz-LED. Die Kamera belegt fuer ihren Takt XCLK
-   bereits Kanal 0 und Timer 0 der LEDC-Einheit (LED Control, die PWM-
-   Hardware des ESP32). Kanal 7 laeuft auf Timer 3 und kommt der Kamera
-   damit sicher nicht in die Quere.                                         */
-const uint8_t BLITZ_KANAL = 7;
-
-/* Kameraanschluss des AI-Thinker-Moduls. Die Kamera liefert ihre Bilddaten
-   parallel ueber acht Datenleitungen Y2 bis Y9 zuzueglich der Taktsignale
-   PCLK (Pixeltakt), VSYNC (neues Bild) und HREF (neue Zeile). Konfiguriert
-   wird sie ueber einen eigenen I2C-aehnlichen Bus (SCCB) an SIOD und SIOC.
-   Diese Pins sind durch das Platinenlayout fest vorgegeben.                */
+// Kamerapins AI-Thinker ESP32-CAM
 #define PWDN_GPIO_NUM     32
 #define RESET_GPIO_NUM    -1
 #define XCLK_GPIO_NUM      0
@@ -228,53 +116,31 @@ const uint8_t BLITZ_KANAL = 7;
 #define HREF_GPIO_NUM     23
 #define PCLK_GPIO_NUM     22
 
-// in stream.cpp
-void streamStarten();
-extern volatile uint16_t streamBilderMal10;
+void streamStarten();   // in stream.cpp
 
-/* ---------------------------------------------------------------------------
-   GLOBALE DATEN
-
-   Alle eigenen Typen stehen vor der ersten Funktion: Die Arduino-IDE setzt
-   die automatisch erzeugten Funktionsprototypen dorthin, und dort muessen
-   die Typen schon bekannt sein.
-
-   Nebenlaeufigkeit: Auf dem ESP32 laufen mehrere FreeRTOS-Tasks parallel,
-   teils auf verschiedenen Kernen - loop(), der Stream-Server, der Push-Task
-   und der WLAN-Task. Variablen, die mehrere davon benutzen, sind volatile:
-   Das verhindert, dass der Compiler Zugriffe wegoptimiert oder in
-   Registern zwischenspeichert, sonst saehe ein Task die Aenderung des
-   anderen womoeglich nie. Die Werte sind hoechstens 32 Bit gross und werden
-   in einem Maschinenbefehl geschrieben, ein halb geschriebener Wert kann
-   also nicht gelesen werden. Fuer die Kamera selbst reicht das nicht - dort
-   sorgt ein Mutex fuer geordneten Zugriff (siehe kameraSperre).
-   --------------------------------------------------------------------------- */
+// ---------- Globale Daten ----------
+// Alle eigenen Typen stehen vor der ersten Funktion: Die Arduino-IDE setzt
+// die Funktionsprototypen dorthin, und dort muessen die Typen bekannt sein.
 
 WebServer      server(80);
-HardwareSerial hauptLink(1);   // UART1; nicht "link" nennen - so heisst schon eine Systemfunktion
-Preferences    einstellungen;  // Schluessel-Wert-Speicher im Flash (NVS)
+HardwareSerial hauptLink(1);   // nicht "link" nennen - so heisst schon eine Systemfunktion
+Preferences    einstellungen;
 
-/* Stream, Einzelbild und Push holen ihre Bilder aus verschiedenen Tasks,
-   das Dashboard stellt die Kamera aus loop() um. Ein Mutex (gegenseitiger
-   Ausschluss) laesst immer nur einen davon an die Kamera - sonst koennte
-   die Aufloesung mitten in einer Aufnahme umgestellt werden, und der
-   Kameratreiber stuerzt ab. Siehe bildHolen() und kameraEinstellen().      */
+// Stream, Einzelbild und Push holen ihre Bilder aus verschiedenen Tasks, das
+// Dashboard stellt die Kamera aus loop() um. Die Sperre laesst immer nur
+// einen davon an die Kamera - siehe bildHolen() und kameraEinstellen().
 SemaphoreHandle_t kameraSperre = NULL;
 
 // Kamera-Waechter: bildHolen() zaehlt Abrufe ohne Bild in Folge und merkt
 // sich, seit wann es auf ein Bild wartet - siehe kameraUeberwachen().
 volatile uint8_t       kameraFehler   = 0;
 volatile unsigned long bildWartetSeit = 0;   // 0 = wartet gerade nicht
-bool                   hatPsram       = false;
 
-/* Ueberlebt ESP.restart(): RTC_NOINIT_ATTR legt die Variable in den RTC-
-   Speicher und nimmt sie von der Initialisierung beim Start aus. So weiss
-   der Knoten nach einem selbst ausgeloesten Neustart, warum er neu
-   gestartet ist. Nach "Strom an" steht hier Zufall - deshalb zaehlen nur
-   genau diese Marken.                                                      */
+// Ueberlebt ESP.restart(), damit nach einem Neustart durch den Waechter der
+// Grund in der Ereignisliste steht. Nach "Strom an" steht hier Zufall -
+// deshalb zaehlt nur genau diese Marke.
 RTC_NOINIT_ATTR uint32_t neustartMarke;
-const uint32_t MARKE_KAMERA_HING = 0x4B414D48;   // "KAMH"
-const uint32_t MARKE_WLAN_WEG    = 0x574C414E;   // "WLAN"
+const uint32_t MARKE_KAMERA_HING = 0x4B414D48;
 
 // WLAN: Grund der letzten Trennung. Setzt der WLAN-Task, ausgewertet wird er
 // in wlanBedienen() - die Ereignisliste wird nur aus loop() beschrieben.
@@ -285,7 +151,7 @@ int8_t           wlanSignal     = 0;   // zuletzt gemessene Signalstaerke in dBm
 uint8_t       anlagenZustand        = 0;      // 0 SCHARF, 1 FREI, 2 ALARM
 bool          zustandBekannt        = false;  // schon eine gueltige Meldung bekommen
 unsigned long letzteZustandsMeldung = 0;
-char          linkPuffer[33];                 // festes Feld statt String, siehe Hauptknoten
+char          linkPuffer[33];
 uint8_t       linkLaenge            = 0;
 
 // Zeiten der Anlage, wie sie der Hauptknoten meldet (E:...)
@@ -293,7 +159,7 @@ bool     anlageZeitenBekannt = false;
 uint16_t anlageFreigabeS     = 0;
 uint16_t anlageFreigabeMaxS  = 0;
 uint16_t anlageAlarmS        = 0;
-uint8_t  anlageZeitenStand   = 0;   // zaehlt bei jeder E:-Zeile hoch - so erkennt das Dashboard die Antwort
+uint8_t  anlageZeitenStand   = 0;   // zaehlt bei jeder E:-Zeile hoch - so merkt das Dashboard die Antwort
 int8_t   pinAntwort          = 0;   // 1 = PIN:OK, -1 = PIN:FEHLER, 0 = noch keine
 
 // Klingel
@@ -305,11 +171,9 @@ uint8_t       pwFehlversuche = 0;
 bool          pwGesperrt     = false;
 unsigned long pwGesperrtSeit = 0;
 
-/* Aufloesungen zur Auswahl. Die Zahlenwerte kommen aus der Aufzaehlung der
-   Kamerabibliothek und werden nicht fest eingetragen - verschiebt eine neue
-   Version der Bibliothek die Nummerierung, bleibt die Zuordnung richtig.
-   160 x 120 gibt es absichtlich nicht: Darauf ist niemand zu erkennen, und
-   beim Umstellen darauf ist die Kamera abgestuerzt.                        */
+// Kamera-Einstellungen, werden im Flash gespeichert. 160 x 120 gibt es
+// absichtlich nicht mehr: Darauf ist niemand zu erkennen, und beim
+// Umstellen darauf ist die Kamera abgestuerzt.
 struct Aufloesung { framesize_t groesse; const char *name; };
 const Aufloesung AUFLOESUNGEN[] = {
   { FRAMESIZE_QVGA,  "320 x 240" },
@@ -324,102 +188,40 @@ const Aufloesung AUFLOESUNGEN[] = {
 const uint8_t AUFLOESUNG_ANZAHL     = sizeof(AUFLOESUNGEN) / sizeof(AUFLOESUNGEN[0]);
 const uint8_t AUFLOESUNG_STANDARD   = 2;   // 640 x 480
 const uint8_t AUFLOESUNG_OHNE_PSRAM = 3;   // ohne PSRAM hoechstens 800 x 600
+const uint8_t QUALITAET_STANDARD    = 12;  // JPEG: 10 = beste Qualitaet, 40 = kleinste Datei
 
-/* JPEG-Qualitaetsstufe, 10 = sehr gut bis 63 = grob. Der Wert ist der
-   Quantisierungsfaktor: Je hoeher, desto staerker werden die feinen
-   Bildanteile (hohe Ortsfrequenzen) zusammengefasst, desto kleiner die
-   Datei und desto hoeher die erreichbare Bildrate. Unter 10 reisst bei
-   grossen Aufloesungen der Ausgabepuffer, ueber 40 wird das Bild klotzig.  */
-const uint8_t QUALITAET_STANDARD = 12;
-const uint8_t QUALITAET_MIN      = 10;
-const uint8_t QUALITAET_MAX      = 40;
+uint8_t aufloesungMax = AUFLOESUNG_ANZAHL - 1;   // ohne PSRAM weniger, siehe kameraStarten()
+uint8_t aufloesung    = AUFLOESUNG_STANDARD;     // Stelle in AUFLOESUNGEN
+uint8_t qualitaet     = QUALITAET_STANDARD;
+bool    gedreht       = false;
 
-/* Kamera-Einstellungen, im Flash gespeichert. Helligkeit, Kontrast,
-   Saettigung und Belichtung reichen beim OV2640 von -2 bis +2.
-   Lichtsituation ist der Weissabgleich: 0 = automatisch, sonst eine feste
-   Voreinstellung fuer die Farbtemperatur der Beleuchtung.                 */
-uint8_t aufloesungMax  = AUFLOESUNG_ANZAHL - 1;   // ohne PSRAM weniger, siehe kameraStarten()
-uint8_t aufloesung     = AUFLOESUNG_STANDARD;     // Stelle in AUFLOESUNGEN
-uint8_t qualitaet      = QUALITAET_STANDARD;
-bool    gedreht        = false;
-int8_t  helligkeit     = 0;
-int8_t  kontrast       = 0;
-int8_t  saettigung     = 0;
-int8_t  belichtung     = 0;
-uint8_t lichtsituation = 0;   // 0 Auto, 1 Sonnig, 2 Bewoelkt, 3 Buero, 4 Zuhause
-uint8_t licht          = 0;   // Blitz-LED in Prozent
-
-// Ereignisliste fuers Dashboard. Ringpuffer: Der elfte Eintrag
-// ueberschreibt den aeltesten, der Speicherbedarf bleibt fest.
+// Ereignisliste fuers Dashboard (Ringpuffer, die letzten 10)
 struct Ereignis { unsigned long ms; time_t zeit; char text[64]; };
 const uint8_t EREIGNIS_MAX = 10;
 Ereignis ereignisse[EREIGNIS_MAX];
 uint8_t  ereignisAnzahl  = 0;
 uint8_t  ereignisSchreib = 0;   // hier kommt das naechste hin
 
-/* Push-Meldungen laufen in einem eigenen Task: Eine verschluesselte
-   Verbindung aufzubauen und ein Foto hochzuladen dauert ein paar Sekunden,
-   und so lange sollen Klingel, Dashboard und Verbindung nicht stehen.
-   loop() legt nur die Art der Meldung in eine Warteschlange (Queue) und
-   kehrt sofort zurueck. Eine FreeRTOS-Queue ist von sich aus threadsicher. */
-enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG };
+// Push-Meldungen laufen in einem eigenen Task: Eine verschluesselte
+// Verbindung aufzubauen und ein Foto hochzuladen dauert ein paar Sekunden,
+// und so lange sollen Klingel, Dashboard und Verbindung nicht stehen.
+enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG, PUSH_TEST };
 QueueHandle_t pushWarteschlange = NULL;
 
-// Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop().
-// code: HTTP-Status von ntfy (200 = gesendet), 0 = kein WLAN, negativ = keine Verbindung.
-struct PushErgebnis { uint8_t art; int code; };
+// Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop(). Die
+// Ereignisliste wird nur aus loop() heraus beschrieben.
+struct PushErgebnis { uint8_t art; bool gesendet; };
 QueueHandle_t pushErgebnisse = NULL;
-int           letzterPushCode = 1;   // 1 = noch keine Meldung gesendet
 
-bool pushOk(int code) { return code >= 200 && code < 300; }
-
-/* ---------------------------------------------------------------------------
-   HILFSFUNKTIONEN
-   --------------------------------------------------------------------------- */
-
+// ---------- Hilfsfunktionen ----------
 bool zeitBekannt() {
-  return time(nullptr) > 1700000000;   // NTP hat geantwortet (Unix-Zeit nach Nov. 2023)
+  return time(nullptr) > 1700000000;   // NTP hat geantwortet
 }
 
 void uhrzeitText(time_t t, char *ziel, size_t laenge) {
   struct tm zeit;
-  localtime_r(&t, &zeit);              // threadsichere Variante von localtime()
+  localtime_r(&t, &zeit);
   strftime(ziel, laenge, "%H:%M", &zeit);
-}
-
-/* Prozentkodierung fuer eine URL. Buchstaben, Ziffern und - _ . ~ bleiben
-   stehen, alles andere wird zu %XX. Umlaute bestehen in UTF-8 aus zwei
-   Bytes und werden dadurch zu zwei solchen Gruppen, zum Beispiel das
-   u-Umlaut zu %C3%BC.                                                      */
-String urlKodiert(const char *text) {
-  String ergebnis;
-  for (const char *p = text; *p; p++) {
-    uint8_t c = (uint8_t)*p;
-    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-      ergebnis += (char)c;
-    } else {
-      char hex[4];
-      snprintf(hex, sizeof(hex), "%%%02X", c);
-      ergebnis += hex;
-    }
-  }
-  return ergebnis;
-}
-
-/* Laufzeitunabhaengiger Vergleich fuer das Dashboard-Passwort.
-   strcmp() bricht beim ersten abweichenden Zeichen ab - die Antwortzeit
-   verriete einem Angreifer im WLAN, wie viele Zeichen am Anfang schon
-   stimmen (Seitenkanalangriff ueber die Laufzeit). Hier haengt die Laufzeit
-   nur von der Laenge des Geheimnisses ab, nicht von der Eingabe.          */
-bool gleich(const char *eingabe, const char *geheim) {
-  size_t le = strlen(eingabe);
-  size_t lg = strlen(geheim);
-  uint8_t unterschied = (le != lg) ? 1 : 0;
-  for (size_t i = 0; i < lg; i++) {
-    char c = (i < le) ? eingabe[i] : 0;
-    unterschied |= (uint8_t)(c ^ geheim[i]);
-  }
-  return unterschied == 0;
 }
 
 void ereignisMerken(const char *text) {
@@ -433,15 +235,10 @@ void ereignisMerken(const char *text) {
   Serial.printf("Ereignis: %s\n", text);
 }
 
-/* ---------------------------------------------------------------------------
-   KAMERA
-   --------------------------------------------------------------------------- */
-
-/* Ein Bild von der Kamera, aus jedem Task heraus. Zurueckgeben mit
-   esp_camera_fb_return(), sobald es verschickt ist - der Treiber hat nur
-   zwei Bildpuffer, ein nicht zurueckgegebener Puffer legt die Kamera still.
-   Zaehlt nebenbei fuer kameraUeberwachen() mit, ob die Kamera noch Bilder
-   liefert.                                                                 */
+// ---------- Kamera ----------
+// Ein Bild von der Kamera, aus jedem Task heraus. Zurueckgeben mit
+// esp_camera_fb_return(), sobald es verschickt ist. Zaehlt nebenbei fuer
+// kameraUeberwachen() mit, ob die Kamera noch Bilder liefert.
 camera_fb_t *bildHolen() {
   if (xSemaphoreTake(kameraSperre, pdMS_TO_TICKS(KAMERA_HAENGT_MS)) != pdTRUE) return NULL;
   bildWartetSeit = millis() | 1;   // nie 0 - 0 heisst "wartet gerade nicht"
@@ -454,10 +251,9 @@ camera_fb_t *bildHolen() {
   return fb;
 }
 
-/* Kamera-Waechter (Watchdog-Prinzip in Software). Haengt die Kamera, hilft
-   nur ein Neustart des Kameraknotens. Die Alarmanlage selbst laeuft auf dem
-   Hauptknoten ungestoert weiter. Nach dem Neustart steht "Kamera hing" in
-   der Ereignisliste.                                                       */
+// Haengt die Kamera, hilft nur ein Neustart des Kameraknotens. Die
+// Alarmanlage selbst laeuft auf dem Hauptknoten ungestoert weiter. Nach dem
+// Neustart steht "Kamera hing" in der Ereignisliste.
 void kameraUeberwachen() {
   unsigned long seit = bildWartetSeit;
   bool haengt = seit && millis() - seit > KAMERA_HAENGT_MS;
@@ -469,103 +265,40 @@ void kameraUeberwachen() {
   ESP.restart();
 }
 
-/* Blitz-LED ueber Pulsweitenmodulation. Die Helligkeit ergibt sich aus dem
-   Tastverhaeltnis: Bei 5 kHz und 8 Bit Aufloesung sind 256 Stufen
-   einstellbar, fuer das Auge flimmerfrei. Ab Boardpaket 3.0 werden PWM-
-   Kanaele ueber den Pin angesprochen, davor ueber die Kanalnummer.
-
-   Die PWM wird erst eingerichtet, wenn das Licht zum ersten Mal angeht.
-   Grund: Dieselbe LEDC-Einheit erzeugt auch den Kameratakt XCLK. Solange
-   das Licht aus bleibt, wird an ihr nichts veraendert, und die Kamera laeuft
-   genau so wie ohne Lichtfunktion (Prinzip: eine neue Funktion darf eine
-   bestehende nicht beeinflussen, solange sie nicht benutzt wird).         */
-bool lichtBereit = false;
-
-void lichtSetzen() {
-  if (licht == 0 && !lichtBereit) return;   // noch nie eingeschaltet: GPIO4 bleibt unberuehrt
-  if (!lichtBereit) {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-    ledcAttachChannel(PIN_BLITZ, 5000, 8, BLITZ_KANAL);
-#else
-    ledcSetup(BLITZ_KANAL, 5000, 8);
-    ledcAttachPin(PIN_BLITZ, BLITZ_KANAL);
-#endif
-    lichtBereit = true;
-  }
-  uint32_t tastgrad = (uint32_t)licht * 255 / 100;
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcWrite(PIN_BLITZ, tastgrad);
-#else
-  ledcWrite(BLITZ_KANAL, tastgrad);
-#endif
-}
-
-/* Uebertraegt alle Einstellungen auf den Bildsensor.
-   Waehrend der Sensor umgestellt wird, holt kein anderer Task ein Bild
-   (Mutex). Die Bildgroesse nur bei einer echten Aenderung setzen - dabei
-   wird der Sensor neu eingerichtet, das soll nicht bei jedem Verschieben
-   eines Reglers passieren. Haengt die Kamera dabei, startet
-   kameraUeberwachen() gleich neu; gespeichert ist die Einstellung dann
-   schon und gilt nach dem Neustart.                                        */
 void kameraEinstellen() {
   if (aufloesung > aufloesungMax) aufloesung = aufloesungMax;
-  qualitaet = constrain(qualitaet, QUALITAET_MIN, QUALITAET_MAX);
+  qualitaet = constrain(qualitaet, 10, 40);
 
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return;
+  // Waehrend der Sensor umgestellt wird, holt kein anderer Task ein Bild.
+  // Die Bildgroesse nur bei einer echten Aenderung setzen - dabei wird der
+  // Sensor neu eingerichtet, das soll nicht bei jedem Regler-Schieben passieren.
+  // Haengt die Kamera, startet kameraUeberwachen() gleich neu; gespeichert
+  // ist die Einstellung dann schon und gilt nach dem Neustart.
   if (xSemaphoreTake(kameraSperre, pdMS_TO_TICKS(KAMERA_HAENGT_MS)) != pdTRUE) return;
   if (s->status.framesize != AUFLOESUNGEN[aufloesung].groesse) {
     s->set_framesize(s, AUFLOESUNGEN[aufloesung].groesse);
   }
   s->set_quality(s, qualitaet);
-  s->set_vflip(s, gedreht ? 1 : 0);      // 180 Grad = senkrecht und waagerecht spiegeln
+  s->set_vflip(s, gedreht ? 1 : 0);     // 180 Grad = senkrecht und waagerecht spiegeln
   s->set_hmirror(s, gedreht ? 1 : 0);
-
-  /* Bildwerte nur schreiben, wenn sie sich vom aktuellen Stand des Sensors
-     unterscheiden. Jeder Wert sind mehrere Registerzugriffe ueber den
-     SCCB-Bus in die Bildverarbeitung (DSP) des Sensors. Bei den
-     Standardwerten (alle 0) bleibt der Sensor so, wie ihn der Kameratreiber
-     beim Start einrichtet - genau wie vor Einfuehrung dieser Regler.        */
-  if (s->status.brightness != helligkeit)     s->set_brightness(s, helligkeit);
-  if (s->status.contrast   != kontrast)       s->set_contrast(s, kontrast);
-  if (s->status.saturation != saettigung)     s->set_saturation(s, saettigung);
-  if (s->status.ae_level   != belichtung)     s->set_ae_level(s, belichtung);       // Korrektur der automatischen Belichtung
-  if (s->status.wb_mode    != lichtsituation) s->set_wb_mode(s, lichtsituation);   // 0 = automatischer Weissabgleich
   xSemaphoreGive(kameraSperre);
-
-  lichtSetzen();
 }
 
 void kameraStandard() {
-  aufloesung     = AUFLOESUNG_STANDARD;
-  qualitaet      = QUALITAET_STANDARD;
-  gedreht        = false;
-  helligkeit     = 0;
-  kontrast       = 0;
-  saettigung     = 0;
-  belichtung     = 0;
-  lichtsituation = 0;
-  licht          = 0;
+  aufloesung = AUFLOESUNG_STANDARD;
+  qualitaet  = QUALITAET_STANDARD;
 }
 
-/* Laden und Speichern im NVS (Non-Volatile Storage), einem Schluessel-Wert-
-   Speicher im Flash. Anders als das nachgebildete EEPROM des ESP8266
-   verteilt NVS die Schreibzugriffe selbst ueber mehrere Sektoren
-   (Wear Leveling) und schont so den Flash.
-   Gespeichert wird die Bildgroesse selbst, nicht ihre Stelle in der Liste -
-   so passt der Wert auch dann noch, wenn sich die Liste aendert. Eine
-   Groesse, die es nicht (mehr) gibt, wird zum Standard.                    */
+// Gespeichert wird die Bildgroesse selbst, nicht ihre Stelle in der Liste -
+// so passt der Wert auch dann noch, wenn sich die Liste aendert. Eine
+// Groesse, die es nicht (mehr) gibt, wird zum Standard.
 void einstellungenLaden() {
-  einstellungen.begin("kamera", false);  // false = lesen und schreiben; legt den Bereich beim ersten Start an
+  einstellungen.begin("kamera", false);
   uint8_t groesse = einstellungen.getUChar("groesse", AUFLOESUNGEN[AUFLOESUNG_STANDARD].groesse);
-  qualitaet      = einstellungen.getUChar("qualitaet", QUALITAET_STANDARD);
-  gedreht        = einstellungen.getBool("gedreht", false);
-  helligkeit     = constrain(einstellungen.getChar("hell", 0), -2, 2);
-  kontrast       = constrain(einstellungen.getChar("kontrast", 0), -2, 2);
-  saettigung     = constrain(einstellungen.getChar("saett", 0), -2, 2);
-  belichtung     = constrain(einstellungen.getChar("belicht", 0), -2, 2);
-  lichtsituation = constrain(einstellungen.getUChar("wb", 0), 0, 4);
-  licht          = constrain(einstellungen.getUChar("licht", 0), 0, LICHT_MAX_PROZENT);
+  qualitaet = einstellungen.getUChar("qualitaet", QUALITAET_STANDARD);
+  gedreht   = einstellungen.getBool("gedreht", false);
   einstellungen.end();
 
   aufloesung = AUFLOESUNG_STANDARD;
@@ -579,168 +312,134 @@ void einstellungenSpeichern() {
   einstellungen.putUChar("groesse", AUFLOESUNGEN[aufloesung].groesse);
   einstellungen.putUChar("qualitaet", qualitaet);
   einstellungen.putBool("gedreht", gedreht);
-  einstellungen.putChar("hell", helligkeit);
-  einstellungen.putChar("kontrast", kontrast);
-  einstellungen.putChar("saett", saettigung);
-  einstellungen.putChar("belicht", belichtung);
-  einstellungen.putUChar("wb", lichtsituation);
-  einstellungen.putUChar("licht", licht);
   einstellungen.end();
 }
 
-/* Warum der Kameraknoten zuletzt neu gestartet ist - NULL bei einem
-   normalen Start (Strom an, Reset-Taste, Upload). kameraZuruecksetzen wird
-   true, wenn der Neustart von einer Kamera-Einstellung kommen koennte:
-   Dann wird mit Standardbild gestartet, sonst wiederholte sich der Absturz
-   bei jedem Start. Bei Unterspannung geht dabei auch die Blitz-LED aus.   */
-const char *neustartGrund(bool &kameraZuruecksetzen) {
-  uint32_t marke = neustartMarke;
+// Warum der Kameraknoten zuletzt neu gestartet ist - NULL bei einem
+// normalen Start (Strom an, Reset-Taste, Upload).
+const char *absturzGrund() {
+  bool kameraHing = (neustartMarke == MARKE_KAMERA_HING);
   neustartMarke = 0;
-  kameraZuruecksetzen = true;
   switch (esp_reset_reason()) {
-    case ESP_RST_SW:
-      if (marke == MARKE_KAMERA_HING) return "Kamera hing";
-      kameraZuruecksetzen = false;
-      if (marke == MARKE_WLAN_WEG) return "WLAN weg";
-      return NULL;
+    case ESP_RST_SW:       return kameraHing ? "Kamera hing" : NULL;
     case ESP_RST_PANIC:    return "Absturz";
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT:      return "Watchdog";
     case ESP_RST_BROWNOUT: return "Unterspannung";
-    default:
-      kameraZuruecksetzen = false;
-      return NULL;
+    default:               return NULL;
   }
 }
 
 bool kameraStarten() {
-  hatPsram = psramFound();
-
   camera_config_t config = {};   // alles auf 0 - sonst stehen in nicht gesetzten Feldern Zufallswerte
-  config.ledc_channel = LEDC_CHANNEL_0;   // erzeugt den Kameratakt XCLK
+  config.ledc_channel = LEDC_CHANNEL_0;
   config.ledc_timer   = LEDC_TIMER_0;
-  config.pin_d0       = Y2_GPIO_NUM;
-  config.pin_d1       = Y3_GPIO_NUM;
-  config.pin_d2       = Y4_GPIO_NUM;
-  config.pin_d3       = Y5_GPIO_NUM;
-  config.pin_d4       = Y6_GPIO_NUM;
-  config.pin_d5       = Y7_GPIO_NUM;
-  config.pin_d6       = Y8_GPIO_NUM;
-  config.pin_d7       = Y9_GPIO_NUM;
-  config.pin_xclk     = XCLK_GPIO_NUM;
-  config.pin_pclk     = PCLK_GPIO_NUM;
-  config.pin_vsync    = VSYNC_GPIO_NUM;
-  config.pin_href     = HREF_GPIO_NUM;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
   config.pin_sccb_sda = SIOD_GPIO_NUM;
   config.pin_sccb_scl = SIOC_GPIO_NUM;
-  config.pin_pwdn     = PWDN_GPIO_NUM;
-  config.pin_reset    = RESET_GPIO_NUM;
-  config.xclk_freq_hz = XCLK_HZ;
-  config.pixel_format = PIXFORMAT_JPEG;   // die JPEG-Kompression erledigt der Sensor selbst
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
 
-  if (hatPsram) {
-    /* Die Bildpuffer werden einmalig nach dieser Groesse angelegt. Darum
-       wird bewusst mit der groesstmoeglichen Aufloesung initialisiert und
-       gleich danach in kameraEinstellen() auf die gewaehlte gewechselt: So
-       passt spaeter jede waehlbare Groesse in die vorhandenen Puffer, und
-       beim Umschalten muss nie Speicher nachgefordert werden. Genau daran
-       scheitern viele ESP32-CAM-Projekte im laufenden Betrieb.             */
+  // Mit der groessten Aufloesung starten: Die Bildpuffer werden dabei fuer
+  // diese Groesse angelegt. Danach laesst sich jederzeit kleiner und wieder
+  // groesser stellen (kameraEinstellen()).
+  if (psramFound()) {
     config.frame_size   = FRAMESIZE_UXGA;
-    config.jpeg_quality = QUALITAET_MIN;
-    /* Zwei Puffer im Wechsel (Double Buffering): Waehrend einer
-       uebertragen wird, fuellt die Kamera bereits den anderen.             */
+    config.jpeg_quality = 10;
     config.fb_count     = 2;
     config.fb_location  = CAMERA_FB_IN_PSRAM;
-    /* Immer das neueste Bild statt der Reihe nach. Verhindert, dass sich
-       bei langsamer Verbindung alte Bilder stauen und das Livebild der
-       Wirklichkeit hinterherlaeuft.                                        */
-    config.grab_mode    = CAMERA_GRAB_LATEST;
+    config.grab_mode    = CAMERA_GRAB_LATEST;      // immer das neueste Bild, kein altes aus dem Puffer
   } else {
-    // Notbetrieb ohne PSRAM: ein kleiner Puffer im internen RAM
     config.frame_size   = FRAMESIZE_SVGA;
-    config.jpeg_quality = QUALITAET_STANDARD;
+    config.jpeg_quality = 12;
     config.fb_count     = 1;
     config.fb_location  = CAMERA_FB_IN_DRAM;
     config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
     aufloesungMax       = AUFLOESUNG_OHNE_PSRAM;
-    Serial.println("WARNUNG: Kein PSRAM - hoechstens 800 x 600. In der IDE PSRAM auf \"Enabled\" stellen.");
   }
 
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    Serial.printf("Kamera-Fehler 0x%x - Flachbandkabel der Kamera pruefen\n", err);
+    Serial.printf("Kamera-Fehler 0x%x\n", err);
     return false;
   }
   kameraEinstellen();
   return true;
 }
 
-/* ---------------------------------------------------------------------------
-   PUSH-MELDUNGEN (NTFY)
+// ---------- Push-Meldungen (Telegram) ----------
+bool pushAktiv() { return TELEGRAM_TOKEN[0] != '\0' && TELEGRAM_CHAT[0] != '\0'; }
 
-       Anlass                       Inhalt         Dringlichkeit
-       ---------------------------  -------------  -------------
-       Klingelknopf gedrueckt       Text und Foto  hoch (4)
-       Hauptknoten meldet ALARM     Text und Foto  dringend (5)
-       Hauptknoten antwortet nicht  nur Text       hoch (4)
-   --------------------------------------------------------------------------- */
-
-bool pushAktiv() { return NTFY_THEMA[0] != '\0'; }
-
-// Aus loop() aufrufen. Ist die Warteschlange voll, wird verworfen statt
-// gewartet - eine verlorene Meldung ist besser als ein stehendes loop().
+// Aus loop() aufrufen - kehrt sofort zurueck, gesendet wird im Push-Task
 void pushAusloesen(PushArt art) {
   if (!pushWarteschlange) return;
   uint8_t a = art;
-  xQueueSend(pushWarteschlange, &a, 0);
+  xQueueSend(pushWarteschlange, &a, 0);   // Warteschlange voll: Meldung verwerfen statt warten
 }
 
-/* Sendet eine Meldung an ntfy und liefert den HTTP-Statuscode zurueck.
-   200 heisst angenommen, 429 zu viele Meldungen in kurzer Zeit, negative
-   Werte sind Fehler der Verbindung selbst, etwa kein Internet.
-
-   Titel, Symbol (tags), Dringlichkeit (priority) und Klickziel (click)
-   stehen als Parameter in der URL. Mit Foto wird das JPEG per PUT als
-   Anhang hochgeladen und der Text als Parameter "message" mitgegeben;
-   ohne Foto ist der Text der Inhalt eines POST. Antippen der Meldung
-   oeffnet das Dashboard - das klappt im eigenen WLAN.
-
-   Das Zertifikat von ntfy.sh wird nicht geprueft (setInsecure). Die
-   Verbindung ist trotzdem verschluesselt (TLS), aber nicht gegen jemanden
-   geschuetzt, der sich gezielt dazwischenschaltet (Man-in-the-Middle).
-   Fuer ein Funktionsmuster vertretbar; sauber waere, das Wurzelzertifikat
-   der Zertifizierungsstelle mit setCACert() zu hinterlegen.               */
-int ntfySenden(const char *titel, const char *text, const char *tags, uint8_t prio,
-               const uint8_t *bild, size_t bildLaenge) {
+// sendPhoto bzw. sendMessage als multipart/form-data
+bool telegramSenden(const char *titel, const char *text, const uint8_t *bild, size_t bildLaenge) {
   WiFiClientSecure client;
-  client.setInsecure();
-  HTTPClient http;
+  client.setInsecure();   // Zertifikat wird nicht geprueft - siehe "Grenzen" in der Doku
+  if (!client.connect("api.telegram.org", 443)) return false;
 
-  String dashboard = String("http://") + WiFi.localIP().toString();
-  String url = String(NTFY_SERVER) + "/" + NTFY_THEMA +
-               "?title="    + urlKodiert(titel) +
-               "&tags="     + tags +
-               "&priority=" + String(prio) +
-               "&click="    + urlKodiert(dashboard.c_str());
-  if (bild) url += "&filename=bild.jpg&message=" + urlKodiert(text);
+  const char *grenze = "AlarmanlageGrenze7d3f";
+  String kopf = String("--") + grenze + "\r\n" +
+                "Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + TELEGRAM_CHAT + "\r\n" +
+                "--" + grenze + "\r\n" +
+                "Content-Disposition: form-data; name=\"" + (bild ? "caption" : "text") + "\"\r\n\r\n" +
+                titel + "\n" + text + "\r\n";
+  if (bild) {
+    kopf += String("--") + grenze + "\r\n" +
+            "Content-Disposition: form-data; name=\"photo\"; filename=\"bild.jpg\"\r\n" +
+            "Content-Type: image/jpeg\r\n\r\n";
+  }
+  String ende = String(bild ? "\r\n" : "") + "--" + grenze + "--\r\n";
+  size_t laenge = kopf.length() + (bild ? bildLaenge : 0) + ende.length();
 
-  if (!http.begin(client, url)) return -1;
-  http.setTimeout(15000);
-  int code = bild ? http.PUT((uint8_t *)bild, bildLaenge)
-                  : http.POST((uint8_t *)text, strlen(text));
-  http.end();
-  return code;
+  client.print(String("POST /bot") + TELEGRAM_TOKEN + (bild ? "/sendPhoto" : "/sendMessage") + " HTTP/1.1\r\n" +
+               "Host: api.telegram.org\r\n" +
+               "Content-Type: multipart/form-data; boundary=" + grenze + "\r\n" +
+               "Content-Length: " + String((unsigned long)laenge) + "\r\n" +
+               "Connection: close\r\n\r\n");
+  client.print(kopf);
+  if (bild) {
+    for (size_t i = 0; i < bildLaenge; i += 1024) {
+      size_t n = bildLaenge - i;
+      if (n > 1024) n = 1024;
+      client.write(bild + i, n);
+    }
+  }
+  client.print(ende);
+
+  // Erste Zeile der Antwort, z. B. "HTTP/1.1 200 OK"
+  unsigned long start = millis();
+  while (client.connected() && !client.available() && millis() - start < 15000) delay(10);
+  String status = client.readStringUntil('\n');
+  client.stop();
+  return status.indexOf(" 200") > 0;
 }
 
-/* Der Push-Task. Er wartet blockierend auf die Warteschlange und
-   verbraucht dabei keine Rechenzeit, bis eine Meldung anliegt.             */
 void pushAufgabe(void *parameter) {
   uint8_t art;
   for (;;) {
     if (xQueueReceive(pushWarteschlange, &art, portMAX_DELAY) != pdTRUE) continue;
 
-    PushErgebnis ergebnis = { art, 0 };
+    PushErgebnis ergebnis = { art, false };
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Push: kein WLAN - Meldung verworfen");
       xQueueSend(pushErgebnisse, &ergebnis, 0);
@@ -749,54 +448,37 @@ void pushAufgabe(void *parameter) {
 
     const char *titel;
     const char *text;
-    const char *tags;          // Symbol in der App
-    uint8_t     prio;          // 3 normal, 4 hoch, 5 dringend (lauter, laenger)
     bool        mitFoto = true;
     switch (art) {
-      case PUSH_KLINGEL:
-        titel = "Es hat geklingelt";
-        text  = "Jemand steht vor der Tür.";
-        tags  = "bell";            prio = 4;
-        break;
-      case PUSH_ALARM:
-        titel = "ALARM";
-        text  = "Die Alarmanlage hat ausgelöst.";
-        tags  = "rotating_light";  prio = 5;
-        break;
+      case PUSH_KLINGEL: titel = "Es hat geklingelt"; text = "Jemand steht vor der Tür.";                     break;
+      case PUSH_ALARM:   titel = "ALARM";             text = "Die Alarmanlage hat ausgelöst.";                break;
+      case PUSH_TEST:    titel = "Test";              text = "Push-Meldungen der Alarmanlage funktionieren."; break;
       default:
-        titel = "Alarmanlage nicht erreichbar";
-        text  = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
-        tags  = "warning";         prio = 4;
+        titel   = "Alarmanlage nicht erreichbar";
+        text    = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
         mitFoto = false;
         break;
     }
 
-    // Uhrzeit anhaengen. Den Link zum Dashboard traegt die Meldung selbst.
-    char zeile[160];
+    // Uhrzeit und Link zum Dashboard anhaengen (der Link geht im eigenen WLAN)
+    char uhr[16] = "";
     if (zeitBekannt()) {
-      char uhr[8];
-      uhrzeitText(time(nullptr), uhr, sizeof(uhr));
-      snprintf(zeile, sizeof(zeile), "%s (%s Uhr)", text, uhr);
-    } else {
-      snprintf(zeile, sizeof(zeile), "%s", text);
+      char hhmm[8];
+      uhrzeitText(time(nullptr), hhmm, sizeof(hhmm));
+      snprintf(uhr, sizeof(uhr), " (%s Uhr)", hhmm);
     }
+    char zeile[192];
+    snprintf(zeile, sizeof(zeile), "%s%s\nDashboard: http://%s", text, uhr,
+             WiFi.localIP().toString().c_str());
 
-    /* Foto kopieren und den Kamerapuffer sofort zurueckgeben. Das Hochladen
-       dauert, und so lange fehlte dem Livebild sonst einer seiner Puffer.
-       Ohne PSRAM hat die Kamera nur einen Puffer im Modus GRAB_WHEN_EMPTY,
-       der womoeglich ein altes Bild enthaelt - dann wird das erste Bild
-       verworfen und ein frisches geholt. Reicht der Speicher fuer die Kopie
-       nicht, geht die Meldung eben ohne Foto raus.                          */
+    // Foto kopieren und den Kamerapuffer gleich zurueckgeben - das Hochladen
+    // dauert, und so lange fehlte dem Live-Bild sonst ein Puffer.
     uint8_t *bild = NULL;
     size_t   bildLaenge = 0;
     if (mitFoto) {
       camera_fb_t *fb = bildHolen();
-      if (fb && !hatPsram) {
-        esp_camera_fb_return(fb);
-        fb = bildHolen();
-      }
       if (fb) {
-        bild = (uint8_t *)(hatPsram ? ps_malloc(fb->len) : malloc(fb->len));
+        bild = (uint8_t *)(psramFound() ? ps_malloc(fb->len) : malloc(fb->len));
         if (bild) {
           memcpy(bild, fb->buf, fb->len);
           bildLaenge = fb->len;
@@ -805,70 +487,32 @@ void pushAufgabe(void *parameter) {
       }
     }
 
-    ergebnis.code = ntfySenden(titel, zeile, tags, prio, bild, bildLaenge);
+    ergebnis.gesendet = telegramSenden(titel, zeile, bild, bildLaenge);
+    Serial.printf("Push Telegram: %s\n", ergebnis.gesendet ? "gesendet" : "FEHLER");
     free(bild);
-    if (pushOk(ergebnis.code)) Serial.printf("Push \"%s\": gesendet\n", titel);
-    else                       Serial.printf("Push \"%s\": FEHLER (%d)\n", titel, ergebnis.code);
     xQueueSend(pushErgebnisse, &ergebnis, 0);
   }
 }
 
-/* In loop(): Ergebnisse aus dem Push-Task uebernehmen. Die Ereignisliste
-   wird nur aus loop() heraus beschrieben - so braucht sie keinen Mutex.
-   Fehlschlaege kommen in die Ereignisliste, gesendete Meldungen nur in den
-   Monitor.                                                                 */
+// In loop(): Ergebnisse aus dem Push-Task in die Ereignisliste. Normale
+// Meldungen nur bei einem Fehler, den Test-Push immer.
 void pushErgebnisseAuswerten() {
   if (!pushErgebnisse) return;
   PushErgebnis e;
   while (xQueueReceive(pushErgebnisse, &e, 0) == pdTRUE) {
-    letzterPushCode = e.code;
-    if (pushOk(e.code)) continue;
-
-    char text[64];
-    if (e.code == 0) snprintf(text, sizeof(text), "Push: ntfy FEHLER (kein WLAN)");
-    else             snprintf(text, sizeof(text), "Push: ntfy FEHLER (Code %d)", e.code);
-    ereignisMerken(text);
+    if (e.art == PUSH_TEST) ereignisMerken(e.gesendet ? "Test-Push: Telegram ok" : "Test-Push: Telegram FEHLER");
+    else if (!e.gesendet)   ereignisMerken("Push: Telegram FEHLER");
   }
 }
 
-// Kurzer Text fuers Dashboard: Wie ist die letzte Meldung ausgegangen?
-String pushStatusText() {
-  if (!pushAktiv())             return "aus";
-  if (letzterPushCode == 1)     return "bereit";
-  if (pushOk(letzterPushCode))  return "ok";
-  if (letzterPushCode == 0)     return "kein WLAN";
-  return "Fehler " + String(letzterPushCode);
-}
-
-void pushStarten() {
-  if (!pushAktiv()) {
-    Serial.println("Push aus - NTFY_THEMA in zugangsdaten.h ist leer");
-    return;
-  }
-  pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
-  pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
-  /* 16 kB Stack, weil der TLS-Verbindungsaufbau einige Kilobyte braucht -
-     die ueblichen 4 kB reichen nicht. Prioritaet 1 wie loop(): Livebild
-     und Bedienung haben Vorrang, eine Meldung darf eine Sekunde warten.    */
-  xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
-  Serial.printf("Push aktiv: ntfy, Thema %s\n", NTFY_THEMA);
-}
-
-/* ---------------------------------------------------------------------------
-   VERBINDUNG ZUM HAUPTKNOTEN
-   --------------------------------------------------------------------------- */
-
-/* Der Hauptknoten meldet seinen Zustand alle 2 s (Heartbeat). Bleibt das
-   laenger als LINK_TIMEOUT_MS aus, ist er aus, abgesteckt oder die Leitung
-   ist unterbrochen - dann darf das Dashboard keinen alten Zustand mehr
-   anzeigen.                                                                */
+// ---------- Verbindung zum ESP8266 ----------
+// Der Hauptknoten meldet seinen Zustand alle 2 s. Bleibt das aus, ist er
+// aus, abgesteckt oder die Leitung ist unterbrochen - dann darf das
+// Dashboard keinen alten Zustand mehr anzeigen.
 bool hauptknotenVerbunden() {
   return zustandBekannt && millis() - letzteZustandsMeldung < LINK_TIMEOUT_MS;
 }
 
-/* Uebernimmt einen gemeldeten Zustand. Ereignisse und Meldungen entstehen
-   nur beim Wechsel (Flankenerkennung), nicht bei jedem Lebenszeichen -
-   sonst kaeme waehrend eines Alarms alle 2 s eine neue Meldung.           */
 void zustandUebernehmen(uint8_t neu) {
   if (zustandBekannt && neu != anlagenZustand) {
     if (neu == 2) {
@@ -886,8 +530,8 @@ void zustandUebernehmen(uint8_t neu) {
 }
 
 void linkZeileAuswerten(const char *zeile) {
-  // Nur genau "Z:0" bis "Z:2" annehmen. Stoerungen auf der Leitung duerfen
-  // weder einen falschen Zustand anzeigen noch als Lebenszeichen gelten.
+  // Nur "Z:0" bis "Z:2" annehmen. Stoerungen auf der Leitung duerfen weder
+  // einen falschen Zustand anzeigen noch als Lebenszeichen gelten.
   if (strlen(zeile) == 3 && zeile[0] == 'Z' && zeile[1] == ':' &&
       zeile[2] >= '0' && zeile[2] <= '2') {
     zustandUebernehmen(zeile[2] - '0');
@@ -907,10 +551,6 @@ void linkZeileAuswerten(const char *zeile) {
   }
 }
 
-/* Liest zeichenweise, was die UART bereits empfangen hat, und kehrt dann
-   sofort zurueck (nicht blockierend). Der ESP32 hat drei echte
-   Hardware-UARTs; UART0 bleibt fuer den seriellen Monitor, UART1 ist auf
-   die Pins 13/14 gelegt. Zu lange Zeilen werden abgeschnitten.             */
 void linkBedienen() {
   while (hauptLink.available()) {
     char c = hauptLink.read();
@@ -943,18 +583,9 @@ void verbindungUeberwachen() {
   warVerbunden = verbunden;
 }
 
-/* ---------------------------------------------------------------------------
-   KLINGEL
-
-   Entprellung: Ein mechanischer Taster schliesst nicht sauber, sondern
-   prellt einige Millisekunden lang zwischen offen und geschlossen. Gezaehlt
-   wird deshalb erst, wenn der Knopf 30 ms stabil gedrueckt ist, und pro
-   Druck nur einmal (Flankenauswertung), auch wenn jemand ihn festhaelt.
-   Aufs Handy geht hoechstens eine Meldung je PUSH_KLINGEL_PAUSE_MS: Wer
-   ungeduldig mehrmals klingelt, loest jedes Mal das Ding-Dong aus, aber
-   nicht jedes Mal eine Meldung mit Foto.
-   --------------------------------------------------------------------------- */
-
+// ---------- Klingel ----------
+// Entprellt: zaehlt erst, wenn der Knopf 30 ms stabil gedrueckt ist, und
+// klingelt pro Druck nur einmal, auch wenn jemand ihn festhaelt.
 void klingelBedienen() {
   static bool          rohVorher     = false;
   static unsigned long rohSeit       = 0;
@@ -963,7 +594,7 @@ void klingelBedienen() {
   static unsigned long letzterPush   = 0;
   static bool          schonGepusht  = false;
 
-  bool roh = (digitalRead(PIN_KLINGEL) == LOW);   // aktiv LOW wegen Pull-up
+  bool roh = (digitalRead(PIN_KLINGEL) == LOW);
   if (roh != rohVorher) {
     rohVorher = roh;
     rohSeit   = millis();
@@ -989,16 +620,12 @@ void klingelBedienen() {
   }
 }
 
-/* ---------------------------------------------------------------------------
-   WLAN
-   --------------------------------------------------------------------------- */
-
-/* Wartet bis zu 20 s auf das WLAN. Energiesparen bleibt aus: Im Sparmodus
-   legt sich das Funkmodul zwischen den Beacon-Intervallen des Routers
-   schlafen. Das erzeugt Antwortzeiten im dreistelligen Millisekunden-
-   bereich, der Stream stockt und reisst nach einer Weile ab. Die
-   Sendeleistung laesst sich erst setzen, wenn das WLAN laeuft, also nach
-   WiFi.begin().                                                            */
+// ---------- WLAN ----------
+// Wartet bis zu 20 s auf das WLAN. Energiesparen bleibt aus: Mit ihm legt
+// sich das Funkmodul zwischendurch schlafen, der Stream stockt und reisst
+// nach einer Weile ab - das Espressif-Beispiel "CameraWebServer" schaltet
+// es aus demselben Grund ab. Die Sendeleistung laesst sich erst setzen,
+// wenn das WLAN laeuft, also nach WiFi.begin().
 bool wlanVerbinden() {
   WiFi.begin(WLAN_SSID, WLAN_PASSWORT);
   WiFi.setSleep(false);
@@ -1013,11 +640,10 @@ bool wlanVerbinden() {
   return WiFi.status() == WL_CONNECTED;
 }
 
-/* Wechselt von der automatisch vergebenen Adresse auf FESTE_IP. Router,
-   Netzmaske und DNS werden aus der automatischen Vergabe uebernommen.
-   Liegt FESTE_IP nicht im Netz dieses WLANs - erkennbar daran, dass der
-   Netzanteil (Adresse UND Netzmaske) abweicht -, bleibt alles, wie es ist.
-   Sonst waere das Dashboard gar nicht mehr erreichbar.                     */
+// Wechselt von der automatisch vergebenen Adresse auf FESTE_IP. Router,
+// Netzmaske und DNS werden aus der automatischen Vergabe uebernommen. Liegt
+// FESTE_IP nicht im Netz dieses WLANs, bleibt alles, wie es ist - sonst waere
+// das Dashboard gar nicht mehr erreichbar.
 void festeIpUebernehmen() {
   IPAddress ip     = WiFi.localIP();
   IPAddress router = WiFi.gatewayIP();
@@ -1044,7 +670,7 @@ void festeIpUebernehmen() {
     Serial.println("Zurueck zur automatisch vergebenen Adresse.");
     WiFi.disconnect();
     delay(200);
-    WiFi.config(IPAddress(), IPAddress(), IPAddress());   // 0.0.0.0 = wieder automatisch (DHCP)
+    WiFi.config(IPAddress(), IPAddress(), IPAddress());   // 0.0.0.0 = wieder automatisch
     wlanVerbinden();
   }
 }
@@ -1054,7 +680,7 @@ void wlanGetrennt(WiFiEvent_t ereignis, WiFiEventInfo_t info) {
   wlanTrennGrund = info.wifi_sta_disconnected.reason;
 }
 
-// Die haeufigsten Gruende (IEEE 802.11 Reason Codes bzw. ESP-IDF-Codes ab 200)
+// Die haeufigsten Gruende, aus denen ein WLAN bzw. Hotspot die Verbindung trennt
 const char *trennGrundText(uint8_t grund) {
   switch (grund) {
     case 200:                    return "Signal verloren";
@@ -1069,14 +695,10 @@ const char *trennGrundText(uint8_t grund) {
   }
 }
 
-/* Kuemmert sich auch um den Fall, dass das WLAN erst nach setup() steht.
-   Nach einer Trennung steht der Grund in der Ereignisliste. Steht die
-   Verbindung nach WLAN_NEU_MS nicht wieder, wird nachgeholfen - von allein
-   verbindet der ESP32 nicht nach jedem Grund neu. Bleibt das WLAN
-   WLAN_NEUSTART_MS lang ganz weg, startet der Knoten neu: Das faengt
-   Zustaende ab, aus denen sich der Netzwerkstapel nicht mehr selbst
-   erholt. Fuer ein Geraet, das unbeaufsichtigt laeuft, ist ein definierter
-   Neustart besser als ein stiller Ausfall.                                 */
+// Kuemmert sich auch um den Fall, dass das WLAN erst nach setup() steht.
+// Nach einer Trennung steht der Grund in der Ereignisliste, und steht die
+// Verbindung nach WLAN_NEU_MS nicht wieder, wird nachgeholfen - von allein
+// verbindet der ESP32 nicht nach jedem Grund neu.
 void wlanBedienen() {
   static bool          verbunden        = false;
   static bool          ersteVerbindung  = true;
@@ -1086,7 +708,6 @@ void wlanBedienen() {
   static unsigned long getrenntSeit     = 0;   // 0 = nicht getrennt
   static bool          trennungGemeldet = false;
   static unsigned long letzterVersuch   = 0;
-  static unsigned long ohneWlanSeit     = 0;   // 0 = WLAN ist da
 
   bool jetztVerbunden = (WiFi.status() == WL_CONNECTED);
 
@@ -1097,14 +718,13 @@ void wlanBedienen() {
       festeIpUebernehmen();
       jetztVerbunden = (WiFi.status() == WL_CONNECTED);
     }
-    // Uhrzeit per NTP (Network Time Protocol) - laeuft danach im Hintergrund weiter
     configTzTime(ZEITZONE, "pool.ntp.org", "time.nist.gov");
     wlanTrennGrund = 0;   // die Trennung beim Wechsel auf die feste IP zaehlt nicht
   }
 
   if (jetztVerbunden && millis() - letzteMessung >= 2000) {
     letzteMessung = millis();
-    wlanSignal    = WiFi.RSSI();   // Received Signal Strength Indicator in dBm
+    wlanSignal    = WiFi.RSSI();
   }
 
   // Trennung: Der Grund kommt aus dem WLAN-Task, eventuell einen Moment nach
@@ -1136,22 +756,9 @@ void wlanBedienen() {
     wlanTrennGrund = 0;
   }
 
-  // Letzter Ausweg: Neustart nach langer Zeit ganz ohne WLAN
-  if (jetztVerbunden) {
-    ohneWlanSeit = 0;
-  } else if (ohneWlanSeit == 0) {
-    ohneWlanSeit = millis() | 1;
-  } else if (millis() - ohneWlanSeit > WLAN_NEUSTART_MS) {
-    Serial.println("WLAN kommt nicht zurueck - Neustart");
-    neustartMarke = MARKE_WLAN_WEG;
-    delay(100);
-    ESP.restart();
-  }
-
   if (jetztVerbunden && !verbunden) {
     Serial.print("Dashboard erreichbar unter: http://");
     Serial.println(WiFi.localIP());
-    // mDNS (Multicast DNS): Name im lokalen Netz ohne eigenen DNS-Server
     if (!mdnsLaeuft && MDNS.begin(MDNS_NAME)) {
       MDNS.addService("http", "tcp", 80);
       mdnsLaeuft = true;
@@ -1168,21 +775,7 @@ void wlanBedienen() {
   }
 }
 
-/* ---------------------------------------------------------------------------
-   DASHBOARD (WEBSEITE)
-
-   Die Bedienoberflaeche liegt als Zeichenkette im Programmspeicher und wird
-   bei jedem Aufruf unveraendert ausgeliefert. Kein Dateisystem, keine
-   externen Bibliotheken, keine Verbindung ins Internet: Die Seite laeuft
-   auch in einem Netz ohne Internetzugang vollstaendig.
-
-   Arbeitsteilung zwischen Browser und Mikrocontroller: Der ESP liefert nur
-   Rohdaten als JSON und das Bild, die Darstellung uebernimmt der Browser
-   per JavaScript. Das entlastet den Mikrocontroller spuerbar und ist die
-   uebliche Aufteilung bei eingebetteten Webanwendungen. Der Browser fragt
-   den Zustand alle 1,5 s ab (Polling).
-   --------------------------------------------------------------------------- */
-
+// ---------- Webseite ----------
 const char SEITE[] PROGMEM = R"HTML(
 <!DOCTYPE html><html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1236,9 +829,7 @@ h3{font-size:14px;font-weight:600;margin:18px 0 4px}
 .zahlen label{margin-top:4px}
 label input[type=password],label input[type=number]{display:block;width:100%;margin-top:6px}
 details button{width:100%;margin-top:10px}
-.zahlen button{margin-top:0}
 .warnung{color:#ffb340}
-.technik{font-size:13px;color:var(--leise);line-height:1.7;margin-top:8px;font-variant-numeric:tabular-nums}
 </style></head><body><main>
 <header><h1>Alarmanlage</h1><span id="status" class="status weg">...</span></header>
 <div class="bildrahmen"><img id="bild" alt="Kamerabild"><span id="modus" class="marke"></span><span id="wlan" class="marke rechts"></span>
@@ -1259,16 +850,9 @@ details button{width:100%;margin-top:10px}
 <div class="karte"><h2>Ereignisse</h2><ul id="liste"></ul></div>
 <div class="karte"><details><summary>Kamera</summary>
   <label>Aufl&ouml;sung<select id="aufl"></select></label>
-  <label>Kompression: <span id="qual_w"></span><input id="qual" type="range" min="10" max="40"></label>
+  <label>Kompression: <span id="qwert"></span><input id="qual" type="range" min="10" max="40"></label>
   <div class="hinweis">Kleinere Aufl&ouml;sung und mehr Kompression = fl&uuml;ssigeres Bild.</div>
-  <label>Helligkeit: <span id="hell_w"></span><input id="hell" type="range" min="-2" max="2"></label>
-  <label>Kontrast: <span id="kontr_w"></span><input id="kontr" type="range" min="-2" max="2"></label>
-  <label>S&auml;ttigung: <span id="saett_w"></span><input id="saett" type="range" min="-2" max="2"></label>
-  <label>Belichtung: <span id="belicht_w"></span><input id="belicht" type="range" min="-2" max="2"></label>
-  <label>Lichtsituation<select id="wb"><option value="0">Automatisch</option><option value="1">Sonnig</option><option value="2">Bew&ouml;lkt</option><option value="3">B&uuml;ro (Leuchtstoff)</option><option value="4">Zuhause (Gl&uuml;hlampe)</option></select></label>
-  <label>Licht (Blitz-LED): <span id="licht_w"></span> %<input id="licht" type="range" min="0" max="60"></label>
   <label class="haken"><input id="dreh" type="checkbox"> Bild um 180&deg; drehen</label>
-  <div class="zahlen zwei" style="margin-top:12px"><button type="button" class="zweit" id="fotoKnopf">Foto speichern</button><button type="button" class="zweit" id="standardKnopf">Standardwerte</button></div>
 </details></div>
 <div class="karte"><details id="anlage"><summary>Anlage einstellen</summary>
   <div class="hinweis warnung" id="anlageHinweis"></div>
@@ -1290,9 +874,9 @@ details button{width:100%;margin-top:10px}
   <button type="button" id="pinKnopf">PIN &auml;ndern</button>
   <h3>Push-Meldungen</h3>
   <div class="hinweis" id="pushinfo"></div>
+  <button type="button" id="pushKnopf">Test-Push senden</button>
   <div class="hinweis" id="meldung2"></div>
 </details></div>
-<div class="karte"><details id="technik"><summary>Technik</summary><div class="technik" id="technikText">...</div></details></div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -1302,9 +886,9 @@ const $=id=>document.getElementById(id);
 // "Bild an") bleibt es an, bis man es ausschaltet.
 //
 // Zwei Arten, umschaltbar und im Browser gemerkt:
-//  - Live: Die Seite liest den MJPEG-Stream auf Port 81 selbst. Reisst er ab
-//    oder kommt 5 s lang kein neues Bild, verbindet sie sich neu. Bringen
-//    zwei Versuche in Folge kein Bild - etwa weil schon ein anderer Browser
+//  - Live: Die Seite liest den Stream auf Port 81 selbst. Reisst er ab oder
+//    kommt 5 s lang kein neues Bild, verbindet sie sich neu. Bringen zwei
+//    Versuche in Folge kein Bild - etwa weil schon ein anderer Browser
 //    streamt -, holt sie Einzelbilder und probiert alle 20 s den Stream.
 //  - Einzelbilder: das naechste Bild, sobald das vorige da ist. Bei
 //    schwachem WLAN oft fluessiger als der Stream.
@@ -1316,12 +900,11 @@ function zeigeBild(daten){
   const alt=bild.src;
   einzeln=false;
   bild.src=URL.createObjectURL(new Blob([daten],{type:'image/jpeg'}));
-  if(alt.startsWith('blob:'))URL.revokeObjectURL(alt);   // Speicher des alten Bildes freigeben
+  if(alt.startsWith('blob:'))URL.revokeObjectURL(alt);
   lebenszeichen=Date.now();bilder++;modus.textContent='Live';
 }
 function kopfEnde(a){for(let i=0;i+3<a.length;i++)if(a[i]==13&&a[i+1]==10&&a[i+2]==13&&a[i+3]==10)return i;return -1;}
-// MJPEG zerlegen: Jedes Bild kommt als Kopf mit "Content-Length: n",
-// Leerzeile (CR LF CR LF), dann n Bytes JPEG
+// Jedes Bild kommt als "Content-Length: n", Leerzeile, dann n Bytes JPEG
 async function live(meinLauf){
   abbruch=new AbortController();lebenszeichen=Date.now();
   const r=await fetch('http://'+location.hostname+':81/stream',{signal:abbruch.signal});
@@ -1356,7 +939,7 @@ async function liveHalten(meinLauf){
     await new Promise(r=>setTimeout(r,einzeln?20000:1000));
   }
 }
-function einzelbild(){if(einzeln)bild.src='/capture?t='+Date.now();}   // ?t= verhindert ein Bild aus dem Browser-Cache
+function einzelbild(){if(einzeln)bild.src='/capture?t='+Date.now();}
 bild.onload=()=>{if(einzeln)setTimeout(einzelbild,50);};
 bild.onerror=()=>{if(einzeln)setTimeout(einzelbild,1000);};
 
@@ -1387,7 +970,7 @@ $('anKnopf').onclick=()=>{if(an)bildAus();else bildAn(false);};
 $('ansehenKnopf').onclick=()=>bildAn(false);
 artWaehlen(art==='einzel'?'einzel':'live');
 
-// Zustand, Klingel, Ereignisse und Technik
+// Zustand, Klingel und Ereignisse
 const namen=['Scharf','Freigegeben','ALARM'],klassen=['scharf','frei','alarm'];
 function zeige(text,klasse){const s=$('status');s.textContent=text;s.className='status '+klasse;}
 function wann(e){
@@ -1395,7 +978,6 @@ function wann(e){
   const v=e.vor;
   return v<60?'vor '+v+' s':v<3600?'vor '+Math.floor(v/60)+' min':'vor '+Math.floor(v/3600)+' h';
 }
-function dauer(s){const t=Math.floor(s/86400),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60;return (t?t+' d ':'')+h+' h '+m+' min';}
 let warAnlass=false;   // beim letzten Abruf: Klingel oder Alarm
 function status(){
   fetch('/status').then(r=>r.json()).then(d=>{
@@ -1416,14 +998,9 @@ function status(){
     const l=$('liste');l.innerHTML='';
     if(!d.ereignisse.length){const li=document.createElement('li');li.textContent='Noch nichts passiert';l.append(li);}
     d.ereignisse.forEach(e=>{
-      // textContent statt innerHTML: Text wird nie als HTML ausgefuehrt
       const li=document.createElement('li'),t=document.createElement('time'),s=document.createElement('span');
       t.textContent=wann(e);s.textContent=e.text;li.append(t,s);l.append(li);
     });
-    if($('technik').open)$('technikText').innerHTML=
-      'Laufzeit: '+dauer(d.laufzeit)+'<br>Livebild: '+(d.fps/10).toFixed(1)+' Bilder/s'+
-      '<br>RAM frei: '+Math.round(d.heap/1024)+' kB &middot; PSRAM frei: '+Math.round(d.psram/1024)+' kB'+
-      '<br>WLAN: '+(d.rssi?d.rssi+' dBm':'-')+' &middot; Push: '+d.push;
   }).catch(()=>zeige('Dashboard nicht erreichbar','weg'));
 }
 setInterval(status,1500);status();
@@ -1438,32 +1015,22 @@ $('freiform').onsubmit=ev=>{
   .catch(()=>{m.textContent='Dashboard nicht erreichbar';});
 };
 
-// Kamera-Einstellungen. Regler zeigen beim Ziehen den Wert und senden erst
-// beim Loslassen - sonst loeste jeder Zwischenwert eine eigene Anfrage aus.
-const regler=[['qual','qualitaet'],['hell','helligkeit'],['kontr','kontrast'],['saett','saettigung'],['belicht','belichtung'],['licht','licht']];
+// Kamera-Einstellungen
 function kameraZeigen(k){
   const a=$('aufl');
   if(!a.options.length)k.namen.forEach((n,i)=>{if(i<=k.max)a.add(new Option(n,i));});
-  a.value=k.aufloesung;$('wb').value=k.lichtsituation;$('dreh').checked=k.gedreht;$('licht').max=k.lichtMax;
-  regler.forEach(([id,name])=>{$(id).value=k[name];$(id+'_w').textContent=k[name];});
+  a.value=k.aufloesung;$('qual').value=k.qualitaet;$('qwert').textContent=k.qualitaet;$('dreh').checked=k.gedreht;
 }
-function kameraSenden(extra){
-  const d={aufloesung:$('aufl').value,lichtsituation:$('wb').value,gedreht:$('dreh').checked?1:0};
-  regler.forEach(([id,name])=>{d[name]=$(id).value;});
-  Object.assign(d,extra||{});
-  fetch('/kamera',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(d).toString()})
+function kameraSenden(){
+  const body='aufloesung='+$('aufl').value+'&qualitaet='+$('qual').value+'&gedreht='+($('dreh').checked?1:0);
+  fetch('/kamera',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
   .then(r=>r.json()).then(kameraZeigen);
 }
 fetch('/kamera').then(r=>r.json()).then(kameraZeigen);
-regler.forEach(([id])=>{
-  $(id).oninput=()=>{$(id+'_w').textContent=$(id).value;};
-  $(id).onchange=()=>kameraSenden();
-});
-$('aufl').onchange=()=>kameraSenden();
-$('wb').onchange=()=>kameraSenden();
-$('dreh').onchange=()=>kameraSenden();
-$('standardKnopf').onclick=()=>kameraSenden({standard:1});
-$('fotoKnopf').onclick=()=>{const a=document.createElement('a');a.href='/capture?t='+Date.now();a.download='alarmanlage.jpg';a.click();};
+$('aufl').onchange=kameraSenden;
+$('qual').onchange=kameraSenden;
+$('dreh').onchange=kameraSenden;
+$('qual').oninput=()=>{$('qwert').textContent=$('qual').value;};
 
 // Anlage einstellen - alles hier braucht das Dashboard-Passwort
 function anlageZeigen(a){
@@ -1471,7 +1038,7 @@ function anlageZeigen(a){
   if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - in zugangsdaten.h bei DASHBOARD_PW ändern!';
   $('anlageHinweis').textContent=h;
   if(a.bekannt){$('mind').value=a.mind;$('hoechst').value=a.hoechst;$('alarmd').value=a.alarm;}
-  $('pushinfo').textContent='ntfy: '+(a.ntfy?'eingerichtet':'aus - NTFY_THEMA in zugangsdaten.h eintragen');
+  $('pushinfo').textContent='Telegram: '+(a.telegram?'eingerichtet':'aus - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen');
 }
 function anlageLaden(){fetch('/einstellungen').then(r=>r.json()).then(anlageZeigen).catch(()=>{});}
 $('anlage').addEventListener('toggle',()=>{if($('anlage').open)anlageLaden();});
@@ -1495,37 +1062,17 @@ $('pinKnopf').onclick=()=>{
   if(!/^[0-9A-D]{4,8}$/.test(p)){$('meldung2').textContent='PIN: 4 bis 8 Zeichen, nur 0-9 und A-D.';return;}
   einstellen('/pin',{pin:p}).then(ok=>{if(ok){$('pin1').value='';$('pin2').value='';}});
 };
+$('pushKnopf').onclick=()=>einstellen('/pushtest',{});
 </script></body></html>
 )HTML";
-
-/* ---------------------------------------------------------------------------
-   HTTP-ENDPUNKTE (Port 80, WebServer in loop())
-
-       Adresse          Methode      Zweck
-       ---------------  -----------  ----------------------------------------
-       /                GET          Bedienseite
-       /status          GET          Zustand, Klingel, Ereignisse, Technik
-       /capture         GET          Einzelbild als JPEG
-       /freigeben       POST         Freigabe bzw. Alarm aus (pw)
-       /kamera          GET / POST   Kamera-Einstellungen lesen / aendern
-       /einstellungen   GET          geltende Zeiten, Push eingerichtet?
-       /zeiten          POST         Freigabe- und Alarmzeiten (pw)
-       /pin             POST         PIN am Tastenfeld (pw)
-       :81/stream       GET          Livebild als MJPEG (stream.cpp)
-
-   Veraendernde Zugriffe mit Passwort laufen ueber POST: Das Passwort steht
-   dann im Inhalt der Anfrage und nicht in der Adresse - es landet weder im
-   Browserverlauf noch in Protokollen von Zwischenstationen.
-   --------------------------------------------------------------------------- */
 
 void handleRoot() {
   server.send_P(200, "text/html", SEITE);
 }
 
-/* Einzelbild - fuer die Art "Einzelbilder", den Knopf "Foto speichern" und
-   als Rueckfall, wenn der Stream nicht geht. Nagle-Algorithmus aus wie
-   beim Stream (siehe stream.cpp): Sonst wartet das letzte Stueck jedes
-   Bildes oft bis zu 200 ms auf die Bestaetigung des Browsers.              */
+// Einzelbild - fuer die Art "Einzelbilder" und als Rueckfall, wenn der
+// Stream nicht geht. Nagle aus wie beim Stream (siehe stream.cpp): Sonst
+// wartet das letzte Stueck jedes Bildes oft bis zu 200 ms auf den Browser.
 void handleCapture() {
   camera_fb_t *fb = bildHolen();
   if (!fb) {
@@ -1537,7 +1084,7 @@ void handleCapture() {
   server.setContentLength(fb->len);
   server.send(200, "image/jpeg", "");
   server.sendContent((const char *)fb->buf, fb->len);
-  esp_camera_fb_return(fb);              // Puffer zwingend zurueckgeben
+  esp_camera_fb_return(fb);
 }
 
 void handleStatus() {
@@ -1545,13 +1092,8 @@ void handleStatus() {
                 ",\"verbunden\":" + (hauptknotenVerbunden() ? "true" : "false") +
                 ",\"klingel\":" + (klingelAktiv ? "true" : "false") +
                 ",\"rssi\":" + String((int)wlanSignal) +
-                ",\"fps\":" + String(streamBilderMal10) +
-                ",\"heap\":" + String(ESP.getFreeHeap()) +
-                ",\"psram\":" + String(ESP.getFreePsram()) +
-                ",\"laufzeit\":" + String(millis() / 1000) +
-                ",\"push\":\"" + pushStatusText() + "\"" +
                 ",\"ereignisse\":[";
-  // neuestes zuerst: im Ringpuffer rueckwaerts ab der Schreibstelle
+  // neuestes zuerst
   for (uint8_t k = 0; k < ereignisAnzahl; k++) {
     const Ereignis &e = ereignisse[(ereignisSchreib + EREIGNIS_MAX - 1 - k) % EREIGNIS_MAX];
     char uhr[8] = "";
@@ -1561,15 +1103,14 @@ void handleStatus() {
             ",\"uhr\":\"" + uhr + "\",\"text\":\"" + e.text + "\"}";
   }
   json += "]}";
-  server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
 
-/* Prueft das Passwort aus dem Formular (Feld "pw"). Wie am Tastenfeld:
-   Nach PW_MAX_FEHLVERSUCHE falschen Passwoertern ist alles, was ein
-   Passwort braucht, PW_SPERRE_MS lang gesperrt - sonst liesse es sich aus
-   dem WLAN heraus automatisiert durchprobieren (Brute Force). Bei false
-   ist die Antwort an den Browser schon gesendet.                          */
+// Prueft das Passwort aus dem Formular (Feld "pw"). Wie am Tastenfeld: Nach
+// PW_MAX_FEHLVERSUCHE falschen Passwoertern ist alles, was ein Passwort
+// braucht, PW_SPERRE_MS lang gesperrt - sonst liesse es sich aus dem WLAN
+// heraus beliebig schnell durchprobieren. Bei false ist die Antwort an den
+// Browser schon gesendet.
 bool passwortPruefen() {
   if (pwGesperrt && millis() - pwGesperrtSeit < PW_SPERRE_MS) {
     server.send(429, "text/plain", "Zu viele Fehlversuche - bitte spaeter erneut");
@@ -1577,7 +1118,7 @@ bool passwortPruefen() {
   }
   pwGesperrt = false;
 
-  if (!gleich(server.arg("pw").c_str(), DASHBOARD_PW)) {
+  if (server.arg("pw") != DASHBOARD_PW) {
     ereignisMerken("Falsches Dashboard-Passwort");
     if (++pwFehlversuche >= PW_MAX_FEHLVERSUCHE) {
       pwGesperrt     = true;
@@ -1594,10 +1135,8 @@ bool passwortPruefen() {
   return true;
 }
 
-/* Freigabe aus dem Dashboard. Der Knoten entscheidet nicht selbst, sondern
-   leitet nur weiter: Die eigentliche Zustandsaenderung nimmt der
-   Hauptknoten vor. Antwortet der nicht, sagt die Seite das ehrlich, statt
-   eine Freigabe zu bestaetigen, die nie ankam.                             */
+// Das Passwort kommt per POST, damit es nicht in der Adresszeile und im
+// Browserverlauf landet.
 void handleFreigeben() {
   if (!passwortPruefen()) return;
 
@@ -1620,13 +1159,6 @@ void kameraJson() {
   String json = "{\"aufloesung\":" + String(aufloesung) +
                 ",\"qualitaet\":" + String(qualitaet) +
                 ",\"gedreht\":" + (gedreht ? "true" : "false") +
-                ",\"helligkeit\":" + String(helligkeit) +
-                ",\"kontrast\":" + String(kontrast) +
-                ",\"saettigung\":" + String(saettigung) +
-                ",\"belichtung\":" + String(belichtung) +
-                ",\"lichtsituation\":" + String(lichtsituation) +
-                ",\"licht\":" + String(licht) +
-                ",\"lichtMax\":" + String(LICHT_MAX_PROZENT) +
                 ",\"max\":" + String(aufloesungMax) +
                 ",\"namen\":[";
   for (uint8_t i = 0; i < AUFLOESUNG_ANZAHL; i++) {
@@ -1639,48 +1171,11 @@ void kameraJson() {
   server.send(200, "application/json", json);
 }
 
-/* Liest eine Zahl aus der Anfrage und haelt sie in Grenzen. Eingaben aus
-   dem Netz sind grundsaetzlich als unvertrauenswuerdig zu behandeln, auch
-   wenn sie aus der eigenen Bedienseite zu kommen scheinen: Die Adresse
-   laesst sich von Hand aufrufen und mit beliebigen Werten bestuecken.      */
-long argZahl(const char *name, long unten, long oben, long bisher) {
-  if (!server.hasArg(name)) return bisher;
-  return constrain(server.arg(name).toInt(), unten, oben);
-}
-
-// GET: aktuelle Einstellungen. POST: aendern, anwenden, im Flash speichern.
-void handleKamera() {
-  if (server.method() == HTTP_POST) {
-    if (server.hasArg("standard")) {
-      kameraStandard();
-    } else {
-      aufloesung     = argZahl("aufloesung", 0, aufloesungMax, aufloesung);
-      qualitaet      = argZahl("qualitaet", QUALITAET_MIN, QUALITAET_MAX, qualitaet);
-      helligkeit     = argZahl("helligkeit", -2, 2, helligkeit);
-      kontrast       = argZahl("kontrast", -2, 2, kontrast);
-      saettigung     = argZahl("saettigung", -2, 2, saettigung);
-      belichtung     = argZahl("belichtung", -2, 2, belichtung);
-      lichtsituation = argZahl("lichtsituation", 0, 4, lichtsituation);
-      licht          = argZahl("licht", 0, LICHT_MAX_PROZENT, licht);
-      if (server.hasArg("gedreht")) gedreht = (server.arg("gedreht") == "1");
-    }
-    kameraEinstellen();
-    einstellungenSpeichern();
-    Serial.printf("Kamera: %s, Kompression %d, Helligkeit %d, Licht %d %%%s\n",
-                  AUFLOESUNGEN[aufloesung].name, qualitaet, helligkeit, licht,
-                  gedreht ? ", gedreht" : "");
-  }
-  kameraJson();
-}
-
-/* ---------------------------------------------------------------------------
-   ANLAGE EINSTELLEN
-
-   PIN und Zeiten liegen im Hauptknoten. Das Dashboard schickt sie ueber die
-   serielle Verbindung hin und wartet kurz auf die Antwort (Anfrage-Antwort-
-   Muster). Das Warten blockiert den Webserver hoechstens ANTWORT_WARTEN_MS
-   - vertretbar, weil er ohnehin eine Anfrage nach der anderen bearbeitet.
-   --------------------------------------------------------------------------- */
+// ---------- Anlage einstellen ----------
+// PIN und Zeiten liegen im Hauptknoten. Das Dashboard schickt sie ueber die
+// serielle Verbindung hin und wartet kurz auf die Antwort - der Webserver
+// bearbeitet ohnehin eine Anfrage nach der anderen.
+const unsigned long ANTWORT_WARTEN_MS = 1500;
 
 bool pinGueltig(const char *p) {
   uint8_t n = 0;
@@ -1692,14 +1187,14 @@ bool pinGueltig(const char *p) {
   return n >= 4 && n <= 8;
 }
 
-// GET: geltende Zeiten und ob Push eingerichtet ist
+// GET: geltende Zeiten und welche Push-Dienste eingerichtet sind
 void handleEinstellungen() {
   if (!anlageZeitenBekannt && hauptknotenVerbunden()) hauptLink.println("EINST?");
   String json = String("{\"bekannt\":") + (anlageZeitenBekannt ? "true" : "false") +
                 ",\"mind\":" + String(anlageFreigabeS) +
                 ",\"hoechst\":" + String(anlageFreigabeMaxS) +
                 ",\"alarm\":" + String(anlageAlarmS) +
-                ",\"ntfy\":" + (pushAktiv() ? "true" : "false") +
+                ",\"telegram\":" + (pushAktiv() ? "true" : "false") +
                 ",\"standardPw\":" + (strcmp(DASHBOARD_PW, "geheim") == 0 ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
@@ -1713,11 +1208,13 @@ void handleZeiten() {
   }
 
   // Grob begrenzen, damit der Befehl kurz bleibt - die echten Grenzen setzt der Hauptknoten
-  long mind    = argZahl("mind", 0, 9999, 0);
-  long hoechst = argZahl("hoechst", 0, 9999, 0);
-  long alarm   = argZahl("alarm", 0, 9999, 0);
+  long werte[3] = { server.arg("mind").toInt(), server.arg("hoechst").toInt(), server.arg("alarm").toInt() };
+  for (uint8_t i = 0; i < 3; i++) {
+    if (werte[i] < 0)    werte[i] = 0;
+    if (werte[i] > 9999) werte[i] = 9999;
+  }
   char befehl[40];
-  snprintf(befehl, sizeof(befehl), "ZEITEN:%ld,%ld,%ld", mind, hoechst, alarm);
+  snprintf(befehl, sizeof(befehl), "ZEITEN:%ld,%ld,%ld", werte[0], werte[1], werte[2]);
   uint8_t standVorher = anlageZeitenStand;
   hauptLink.println(befehl);
 
@@ -1773,38 +1270,46 @@ void handlePin() {
   }
 }
 
-/* ---------------------------------------------------------------------------
-   DIAGNOSE
-
-   Eine Zeile im seriellen Monitor alle DIAGNOSE_MS. Fuer die Fehlersuche
-   die wichtigste Ausgabe: Ein stetig fallender freier Speicher deutet auf
-   ein Speicherleck hin, ein RSSI schlechter als -70 dBm erklaert Ruckler,
-   und "anlage weg" zeigt sofort, dass die Verbindung zum Hauptknoten
-   unterbrochen ist.
-   --------------------------------------------------------------------------- */
-
-void diagnoseAusgeben() {
-  static unsigned long letzte = 0;
-  if (millis() - letzte < DIAGNOSE_MS) return;
-  letzte = millis();
-  Serial.printf("%s | %.1f B/s | RAM %u B | PSRAM %u B | WLAN %d dBm | Anlage %s | Push %s\n",
-                AUFLOESUNGEN[aufloesung].name,
-                streamBilderMal10 / 10.0,
-                (unsigned)ESP.getFreeHeap(),
-                (unsigned)ESP.getFreePsram(),
-                (int)wlanSignal,
-                hauptknotenVerbunden() ? "verbunden" : "weg",
-                pushStatusText().c_str());
+// POST: Test-Push an alle eingerichteten Dienste
+void handlePushTest() {
+  if (!passwortPruefen()) return;
+  if (!pushAktiv()) {
+    server.send(400, "text/plain", "Telegram ist nicht eingerichtet - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen");
+    return;
+  }
+  pushAusloesen(PUSH_TEST);
+  server.send(200, "text/plain", "Test-Push wird gesendet - das Ergebnis steht gleich unter Ereignisse");
 }
 
-/* ---------------------------------------------------------------------------
-   SETUP
-   --------------------------------------------------------------------------- */
+// GET: aktuelle Einstellungen. POST: aendern, anwenden, im Flash speichern.
+void handleKamera() {
+  if (server.method() == HTTP_POST) {
+    if (server.hasArg("aufloesung")) {
+      long v = server.arg("aufloesung").toInt();
+      if (v < 0) v = 0;
+      if (v > aufloesungMax) v = aufloesungMax;
+      aufloesung = v;
+    }
+    if (server.hasArg("qualitaet")) {
+      long v = server.arg("qualitaet").toInt();
+      if (v < 10) v = 10;
+      if (v > 40) v = 40;
+      qualitaet = v;
+    }
+    if (server.hasArg("gedreht")) gedreht = (server.arg("gedreht") == "1");
+    kameraEinstellen();
+    einstellungenSpeichern();
+    Serial.printf("Kamera: %s, Kompression %d%s\n", AUFLOESUNGEN[aufloesung].name,
+                  qualitaet, gedreht ? ", gedreht" : "");
+  }
+  kameraJson();
+}
 
+// ---------- Setup ----------
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.println("\n\nAlarmanlage Kameraknoten startet");
+  Serial.println("\nKameraknoten startet");
 
   pinMode(PIN_KLINGEL, INPUT_PULLUP);
   hauptLink.begin(9600, SERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX);
@@ -1813,26 +1318,22 @@ void setup() {
   // Nach einem Absturz mit Standardbild starten. Hat eine Kamera-Einstellung
   // den Absturz ausgeloest, wiederholt er sich sonst bei jedem Start.
   einstellungenLaden();
-  bool kameraZuruecksetzen = false;
-  const char *grund = neustartGrund(kameraZuruecksetzen);
-  if (kameraZuruecksetzen) {
+  const char *grund = absturzGrund();
+  if (grund) {
     Serial.printf("Letzter Neustart durch %s - Kamera auf Standard\n", grund);
     kameraStandard();
     einstellungenSpeichern();
   }
-
   if (!kameraStarten()) {
     Serial.println("Kamera laesst sich nicht starten - Neustart in 5 s");
     delay(5000);
     ESP.restart();
   }
-  Serial.println("Kamera laeuft");
 
   WiFi.onEvent(wlanGetrennt, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  WiFi.mode(WIFI_STA);               // nur Teilnehmer im WLAN, kein eigener Hotspot
+  WiFi.mode(WIFI_STA);
   if (!wlanVerbinden()) {
     Serial.println("Noch kein WLAN - Dashboard vorerst nicht erreichbar, Klingel geht trotzdem");
-    Serial.println("Stimmen WLAN_SSID und WLAN_PASSWORT? (nur 2,4-GHz-Netze)");
   }
 
   server.on("/", handleRoot);
@@ -1843,16 +1344,21 @@ void setup() {
   server.on("/einstellungen", HTTP_GET, handleEinstellungen);
   server.on("/zeiten", HTTP_POST, handleZeiten);
   server.on("/pin", HTTP_POST, handlePin);
+  server.on("/pushtest", HTTP_POST, handlePushTest);
   server.begin();
   streamStarten();
   Serial.println("Webserver laeuft");
 
-  pushStarten();
+  if (pushAktiv()) {
+    pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
+    pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
+    xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
+    Serial.println("Push aktiv: Telegram");
+  }
 
   if (grund) {
     char text[48];
-    if (kameraZuruecksetzen) snprintf(text, sizeof(text), "Neustart (%s), Kamera auf Standard", grund);
-    else                     snprintf(text, sizeof(text), "Neustart (%s)", grund);
+    snprintf(text, sizeof(text), "Neustart (%s), Kamera auf Standard", grund);
     ereignisMerken(text);
   } else {
     ereignisMerken("Kameraknoten gestartet");
@@ -1860,18 +1366,7 @@ void setup() {
   wlanBedienen();   // feste IP, Uhrzeit, Adresse anzeigen - sobald das WLAN steht
 }
 
-/* ---------------------------------------------------------------------------
-   HAUPTSCHLEIFE
-
-   loop() laeuft als eigener FreeRTOS-Task auf Kern 1. Hier passiert alles,
-   was nicht in einem Hintergrund-Task laufen soll: Dashboard-Anfragen,
-   serielle Kommunikation, Klingelknopf, Netz- und Kameraueberwachung.
-   Livebild (stream.cpp) und Push-Meldungen laufen in eigenen Tasks und
-   bremsen loop() nicht aus. Keine Funktion hier wartet laenger als noetig
-   - nur die Antwort des Hauptknotens auf neue Zeiten oder eine neue PIN
-   (hoechstens ANTWORT_WARTEN_MS).
-   --------------------------------------------------------------------------- */
-
+// ---------- Loop ----------
 void loop() {
   server.handleClient();
   linkBedienen();
@@ -1880,5 +1375,4 @@ void loop() {
   klingelBedienen();
   pushErgebnisseAuswerten();
   kameraUeberwachen();
-  diagnoseAusgeben();
 }
