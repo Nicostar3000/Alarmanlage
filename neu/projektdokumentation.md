@@ -564,7 +564,9 @@ kreuzen, das tut der Adapter schon. Dann COM-Port des Adapters wählen,
 115200 Baud, RST an der Kamera drücken. Zum Hochladen die Kamera wieder ganz
 auf den Adapter stecken.
 
-GPIO4 ist die grelle Blitz-LED – die lässt du besser unbelegt.
+GPIO4 ist die grelle Blitz-LED – die lässt du besser unbelegt. Der
+Kameraknoten nutzt sie selbst als dimmbares Licht (Dashboard → „Kamera“ →
+„Licht“).
 
 ### Schritt 13 – Die beiden Boards verbinden
 
@@ -650,7 +652,7 @@ manchen Android-Handys nicht – dann die IP nehmen.
    weiterlaufen. Das ist der wichtigste Test des ganzen Aufbaus.
 6. ESP32-CAM weiter ohne Strom lassen, Link-Drähte stecken lassen, am
    Hauptknoten **Reset** drücken → er muss normal starten (`Alarmanlage
-   startet` im Monitor). Bleibt der Monitor leer, zieht der stromlose
+   Hauptknoten startet` im Monitor). Bleibt der Monitor leer, zieht der stromlose
    ESP32-CAM D3 oder D4 auf LOW (siehe Schritt 13). Abhilfe: beide Boards
    aus derselben Quelle versorgen, damit sie nie getrennt stromlos sind – und
    den Test dann mit dem gemeinsamen Netzteil wiederholen, mehrmals aus- und
@@ -687,11 +689,18 @@ ausgibt, oder unter `http://alarmanlage.local` (mDNS).
   Kameraknoten sie aus dem Internet geholt hat, sonst „vor 3 min“. Nach einem
   Neustart ist die Liste leer – bis auf den Grund, falls der Kameraknoten
   abgestürzt ist (siehe „Absturz“ unten).
-- **Kamera** (aufklappen) – Auflösung, Kompression und „Bild um 180°
-  drehen“. Die Einstellungen gelten sofort und bleiben auch nach einem
-  Neustart erhalten.
+- **Kamera** (aufklappen) – Auflösung, Kompression, Helligkeit, Kontrast,
+  Sättigung, Belichtung, Lichtsituation (Weißabgleich: automatisch, sonnig,
+  bewölkt, Leuchtstoff, Glühlampe), Licht über die Blitz-LED und „Bild um
+  180° drehen“. Die Einstellungen gelten sofort und bleiben auch nach einem
+  Neustart erhalten. „Foto speichern“ lädt das aktuelle Bild als JPEG
+  herunter, „Standardwerte“ setzt alles zurück.
 - **Anlage einstellen** (aufklappen) – braucht das Dashboard-Passwort, siehe
   unten.
+- **Technik** (aufklappen) – Laufzeit seit dem letzten Start, Bilder pro
+  Sekunde im Livebild, freier Arbeitsspeicher (RAM und PSRAM), WLAN-Stärke
+  und wie die letzte Push-Meldung ausgegangen ist. Für die Fehlersuche: Fällt
+  der freie Speicher über Stunden immer weiter, stimmt etwas nicht.
 
 ### Anlage einstellen
 
@@ -742,10 +751,10 @@ Auflösung würde die Kamera sonst so viele liefern, dass WLAN und Prozessor
 dauernd voll ausgelastet sind und das Board mehr Strom zieht.
 
 **Absturz:** Startet der Kameraknoten nach einem Absturz, einem Watchdog
-oder einem Spannungseinbruch neu, setzt er Auflösung und Kompression auf
-den Standard zurück. Sonst würde eine Einstellung, die den Absturz auslöst,
-ihn bei jedem Start wiederholen. Unter „Ereignisse“ steht dann z. B.
-`Neustart (Unterspannung), Kamera auf Standard`:
+oder einem Spannungseinbruch neu, setzt er alle Kamera-Einstellungen auf den
+Standard zurück – auch das Licht. Sonst würde eine Einstellung, die den
+Absturz auslöst, ihn bei jedem Start wiederholen. Unter „Ereignisse“ steht
+dann z. B. `Neustart (Unterspannung), Kamera auf Standard`:
 
 | Grund | Bedeutung |
 |---|---|
@@ -753,6 +762,12 @@ ihn bei jedem Start wiederholen. Unter „Ereignisse“ steht dann z. B.
 | `Absturz` | Programmfehler – Monitor mitlaufen lassen, die Fehlermeldung (`Guru Meditation Error …`) zeigt die Stelle |
 | `Watchdog` | ein Task hing zu lange – ebenfalls die Ausgabe im Monitor sichern |
 | `Kamera hing` | die Kamera hat keine Bilder mehr geliefert, der Kameraknoten hat sich selbst neu gestartet (siehe unten) |
+| `WLAN weg` | das WLAN war 5 Minuten am Stück weg, der Kameraknoten hat sich als letzter Ausweg neu gestartet. Die Kamera-Einstellungen bleiben dabei, es steht nur `Neustart (WLAN weg)` |
+
+**Licht:** Die Blitz-LED zieht bei voller Helligkeit über 100 mA. Zusammen
+mit den Stromspitzen des WLAN-Senders kann das die Spannung einbrechen
+lassen. Deshalb geht der Regler nur bis 60 % (`LICHT_MAX_PROZENT` in
+`kameraknoten.ino`); mit einem kräftigen Netzteil darf der Wert auf 100.
 
 **Einfrieren:** Drei Dinge sorgen dafür, dass das Bild nicht mehr dauerhaft
 stehen bleibt:
@@ -797,7 +812,10 @@ oft „schwach“, eine Stufe höher stellen oder Router bzw. Handy näher legen
 Trennt das WLAN die Verbindung, steht der Grund unter „Ereignisse“, z. B.
 `WLAN weg: Signal verloren (200), zuletzt -79 dBm`, und sobald sie wieder
 steht `WLAN wieder da nach 8 s`. Der Kameraknoten versucht es alle 15 s
-selbst neu.
+selbst neu. Bleibt das WLAN 5 Minuten am Stück weg (`WLAN_NEUSTART_MS`),
+startet er sich neu – das fängt Zustände ab, aus denen sich der WLAN-Teil
+nicht mehr von selbst erholt. Danach steht `Neustart (WLAN weg)` unter
+„Ereignisse“.
 
 | Grund | Bedeutung |
 |---|---|
@@ -833,9 +851,9 @@ keine WLAN-Trennung, sondern ein Neustart – dann siehe „Absturz“ und
 | `/` | die Bedienseite |
 | `:81/stream` | Live-Bild (MJPEG) |
 | `/capture` | ein einzelnes JPEG |
-| `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
+| `/status` | Zustand, Verbindung, Klingel, Ereignisse und Technik-Werte als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
-| `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
+| `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST: `aufloesung`, `qualitaet`, `helligkeit`, `kontrast`, `saettigung`, `belichtung`, `lichtsituation`, `licht`, `gedreht`, oder `standard`) |
 | `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
 | `/zeiten` | Freigabe- und Alarmzeiten ändern (POST: `pw`, `mind`, `hoechst`, `alarm`) |
 | `/pin` | PIN am Tastenfeld ändern (POST: `pw`, `pin`) |
@@ -872,8 +890,10 @@ an und ist für ein schnelles „Es klingelt“ der schlechteste Weg.
 
 Flashen, dann steht im Monitor `Push aktiv: ntfy, Thema …`. Zum Prüfen
 einmal den Klingelknopf drücken – ein paar Sekunden später ist die Meldung
-mit Foto auf dem Handy, und im Monitor steht `Push ntfy: gesendet`. Schlägt
-eine Meldung fehl, steht das unter „Ereignisse“, mit dem Fehlercode von ntfy.
+mit Foto auf dem Handy, und im Monitor steht `Push "Es hat geklingelt":
+gesendet`. Schlägt eine Meldung fehl, steht das unter „Ereignisse“, mit dem
+Fehlercode von ntfy. Wie die letzte Meldung ausgegangen ist, zeigt auch
+„Technik“ im Dashboard.
 
 Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
 nur die Meldungen kommen nicht an.
@@ -932,9 +952,12 @@ In `kameraknoten.ino`:
 | `KLINGEL_ANZEIGE_MS` | wie lange das Klingeln im Dashboard steht |
 | `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
 | `ZEITZONE` | für die Uhrzeit in Ereignissen und Push, Standard Deutschland |
+| `XCLK_HZ` | Takt der Kamera, Standard 20 MHz; bei Bildstreifen oder Aussetzern 16 MHz |
+| `LICHT_MAX_PROZENT` | höchste Helligkeit der Blitz-LED im Dashboard, Standard 60 % |
+| `WLAN_NEUSTART_MS` | so lange ganz ohne WLAN, dann Neustart, Standard 5 min |
 
-Auflösung, Kompression und Bilddrehung stellst du im Dashboard ein, nicht im
-Code.
+Auflösung, Kompression, Bildwerte, Licht und Bilddrehung stellst du im
+Dashboard ein, nicht im Code.
 
 ---
 
@@ -966,11 +989,13 @@ Code.
 | Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser oder Tab streamt schon – schließen, nach spätestens 20 s kommt „Live“; sonst wird Port 81 im Netz blockiert |
 | Bild ruckelt | unter dem Bild auf „Einzelbilder“ umschalten; unter „Kamera“ kleinere Auflösung oder mehr Kompression; Signalstärke oben rechts prüfen |
+| Bild zu dunkel, zu hell oder farbstichig | unter „Kamera“ Helligkeit, Belichtung oder Lichtsituation anpassen; nachts das Licht einschalten; „Standardwerte“ setzt alles zurück |
+| `Neustart (Unterspannung)`, seit das Licht an ist | Licht im Dashboard herunterdrehen oder ein kräftigeres Netzteil nehmen |
 | Bild geht beim Klingeln nicht an | Das Dashboard muss offen sein – es merkt das Klingeln beim nächsten Abruf (alle 1,5 s). Bei geschlossenem Dashboard kommt nur die ntfy-Meldung mit Foto |
 | Bild friert ein, oben links steht oft „Verbinde neu …“ | WLAN zu schwach oder gestört – Kamera näher an den Router, kleinere Auflösung; steht unter „Ereignisse“ `Kamera hing` oder `Unterspannung`, siehe Abschnitt 7 „Einfrieren“ |
 | Kamera fliegt aus dem WLAN bzw. Hotspot | Grund unter „Ereignisse“ (`WLAN weg: …`) und Signalstärke oben rechts im Bild ansehen – siehe Abschnitt 7 „WLAN und Handy-Hotspot“ |
 | Dashboard im Hotspot nicht unter der festen IP erreichbar | Hotspots haben ein eigenes Netz, die feste IP greift dort nicht – Adresse aus dem Monitor oder der Geräteliste des Hotspots nehmen |
-| Push kommt nicht an | Monitor zeigt `Push ntfy: gesendet`, aber nichts auf dem Handy: in der App genau das Thema aus `NTFY_THEMA` abonniert? Akku-Optimierung für ntfy ausschalten. Monitor zeigt `Push ntfy: FEHLER (…)`: negative Zahl = `ntfy.sh` nicht erreichbar (Internet prüfen), `429` = zu viele Meldungen, kurz warten; ohne Internet geht kein Push |
+| Push kommt nicht an | Monitor zeigt `Push "…": gesendet`, aber nichts auf dem Handy: in der App genau das Thema aus `NTFY_THEMA` abonniert? Akku-Optimierung für ntfy ausschalten. Monitor zeigt `Push "…": FEHLER (…)`: negative Zahl = `ntfy.sh` nicht erreichbar (Internet prüfen), `429` = zu viele Meldungen, kurz warten; ohne Internet geht kein Push |
 | Ereignisse ohne Uhrzeit, nur „vor … min“ | Kameraknoten kommt nicht ins Internet (NTP) – Dashboard geht trotzdem |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
 | Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 oder D4 auf LOW – siehe Schritt 15, Test 6 |
@@ -997,8 +1022,9 @@ benannt:
   Schnitt nach rund 17 Stunden erraten, falls jemand so lange ungestört
   probieren kann.
 - Das Dashboard-Passwort steht ebenfalls im Klartext im Code.
-- Das Kamerabild sieht jeder im WLAN, ohne Passwort. Nur das Freischalten
-  ist geschützt.
+- Das Kamerabild sieht jeder im WLAN, ohne Passwort, und die
+  Kamera-Einstellungen (auch das Licht) kann jeder im WLAN ändern. Nur
+  Freischalten, PIN und Zeiten sind geschützt.
 - Der Buzzer ist ein Signalgeber, keine Sirene. Zur Abschreckung braucht es
   100 dB+ über Relais oder MOSFET.
 - Bei Stromausfall ist die Anlage aus.
