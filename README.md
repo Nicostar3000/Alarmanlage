@@ -375,11 +375,12 @@ nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
 Hauptknoten einschalten – dann gelten wieder die Startwerte.
 
 - **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt. Ruckelt „Live“ trotzdem, auf **Einzelbilder** umschalten – bei schwachem WLAN oft flüssiger.
-- **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
+- **Livebild:** Das `<img>`-Element zeigt den MJPEG-Stream direkt an, der Browser dekodiert selbst. Oben links steht, wie viele Bilder pro Sekunde ankommen (`Live · 8.5 B/s`). Die WLAN-Sendeleistung steht auf vollen 19,5 dBm – mit 13 dBm ruckelte das Bild oder lud gar nicht.
+- **Stream hängt?** Jeder Stream trägt eine Kennung; der Kameraknoten meldet unter `/status`, wie alt das letzte Bild ist. Kommt 8 s keins, verbindet sich die Seite neu. Liegt der Tab im Hintergrund, endet der Stream. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
 - **WLAN:** Oben rechts im Bild steht die Signalstärke. Reißt die Verbindung ab, steht der Grund unter „Ereignisse“ (z. B. `WLAN weg: Signal verloren (200)`), und der Kameraknoten verbindet sich selbst neu. Beim Handy-Hotspot 2,4 GHz einstellen – Details in der [Projektdokumentation](neu/projektdokumentation.md#wlan-und-handy-hotspot).
 - **Nach einem Absturz** startet die Kamera mit Standardwerten (640 × 480, Licht aus); unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`. Ist das WLAN 5 min am Stück weg, startet der Kameraknoten neu (`Neustart (WLAN weg)`).
 - **Licht:** Die Blitz-LED geht im Dashboard bis 60 % – mehr kann zusammen mit dem WLAN-Sender die Spannung einbrechen lassen (`LICHT_MAX_PROZENT`).
-- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder und wechselt zurück auf „Live“, sobald der Stream frei ist. Steht dauernd „Einzelbilder“, hat oft ein anderes Gerät oder ein zweiter Tab das Dashboard offen.
+- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 8 s automatisch Einzelbilder und wechselt zurück auf „Live“, sobald der Stream frei ist. Steht dauernd „Einzelbilder“, hat oft ein anderes Gerät oder ein zweiter Tab das Dashboard offen.
 - Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
 | Adresse | Zweck |
@@ -456,7 +457,7 @@ Kameraknoten, in `kameraknoten.ino`:
 | `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
 | `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
 | `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
-| `WLAN_SENDELEISTUNG` | 13 dBm | weniger = kleinere Stromspitzen, weniger `Neustart (Unterspannung)`, aber weniger Reichweite (ab Werk 19,5 dBm) |
+| `WLAN_SENDELEISTUNG` | 19,5 dBm | volle Leistung wie ab Werk – das Livebild braucht sie. Weniger = kleinere Stromspitzen, aber weniger Reichweite und ruckeliges Bild. Bei `Neustart (Unterspannung)` zuerst die Stromversorgung verbessern |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
 | `XCLK_HZ` | 20 MHz | Kameratakt; bei Bildstreifen 16 MHz |
 | `LICHT_MAX_PROZENT` | 60 % | höchste Helligkeit der Blitz-LED |
