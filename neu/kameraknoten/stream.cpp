@@ -16,17 +16,8 @@
 
    Es kann immer nur ein Browser gleichzeitig streamen, denn der Server hat
    nur einen Task, und der steckt in der Schleife des laufenden Streams.
-   Weitere Browser warten. Damit das Dashboard das erkennt, schickt es mit
-   jedem Stream eine Kennung (?t=...), und dieser Server meldet ueber
-   streamKennung, welcher Stream gerade laeuft, und ueber streamLetztesBild,
-   wann er das letzte Bild verschickt hat. Kommt ein Browser nicht dran,
-   holt er laufend Einzelbilder ueber Port 80; haengt sein Stream, verbindet
-   er sich neu.
-
-   Kern und Prioritaet: Der WLAN-Stack laeuft fest auf Kern 0, loop() mit
-   dem Dashboard auf Kern 1 und ist dort meist untaetig. Der Stream-Task
-   wird deshalb auf Kern 1 festgelegt - dort hat er fast den ganzen Kern
-   fuer sich und konkurriert nicht mit dem WLAN-Treiber um Rechenzeit.
+   Weitere Browser warten - das Dashboard merkt das und holt dann
+   stattdessen laufend Einzelbilder ueber Port 80.
 
    ---------------------------------------------------------------------------
    LIVEBILD ALS MJPEG
@@ -71,11 +62,6 @@ camera_fb_t *bildHolen();   // in kameraknoten.ino
    geschrieben, ein anderer Task liest also nie einen halben Wert.          */
 volatile uint16_t streamBilderMal10 = 0;
 
-/* Fuer die Ueberwachung im Dashboard (siehe oben): Kennung des laufenden
-   Streams (0 = keiner) und Zeitpunkt des zuletzt verschickten Bildes.      */
-volatile uint32_t streamKennung     = 0;
-volatile uint32_t streamLetztesBild = 0;
-
 #define STREAM_GRENZE "alarmanlagebild"
 
 static const char *STREAM_TYP = "multipart/x-mixed-replace;boundary=" STREAM_GRENZE;
@@ -103,18 +89,6 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
   int an = 1;
   setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &an, sizeof(an));
 
-  // Kennung aus der Adresse (?t=123), fehlt sie, gilt 1
-  uint32_t kennung = 1;
-  char query[32];
-  char wert[12];
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-      httpd_query_key_value(query, "t", wert, sizeof(wert)) == ESP_OK) {
-    kennung = strtoul(wert, NULL, 10);
-    if (kennung == 0) kennung = 1;
-  }
-  streamLetztesBild = millis();      // erst die Zeit, dann die Kennung - siehe handleStatus()
-  streamKennung     = kennung;
-
   char     kopf[128];
   uint32_t letztesBild = 0;
   uint32_t bilder      = 0;
@@ -138,8 +112,7 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
     res = httpd_resp_send_chunk(req, kopf, n);
     if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len);
     esp_camera_fb_return(fb);          // Puffer sofort zurueck an den Kameratreiber
-    if (res != ESP_OK) break;          // Browser hat die Seite geschlossen oder haengt
-    streamLetztesBild = millis();
+    if (res != ESP_OK) break;          // Browser hat die Seite geschlossen
 
     // Bildrate messen, einmal je Sekunde aktualisiert
     bilder++;
@@ -150,7 +123,6 @@ static esp_err_t streamAnfrage(httpd_req_t *req) {
       messStart = millis();
     }
   }
-  streamKennung     = 0;
   streamBilderMal10 = 0;
   return res;
 }
@@ -164,9 +136,6 @@ void streamStarten() {
      unbegrenzt offenhalten und den Stream dauerhaft belegen.               */
   config.recv_wait_timeout = 5;
   config.send_wait_timeout = 5;
-  config.core_id           = 1;        // Kern 1, siehe oben
-  config.stack_size        = 8192;     // Standard 4096 ist mit Kamera knapp
-  config.lru_purge_enable  = true;     // alte, haengende Verbindungen schliessen, wenn alle Plaetze belegt sind
 
   httpd_uri_t uri = {};
   uri.uri      = "/stream";
