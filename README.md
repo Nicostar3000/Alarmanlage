@@ -47,7 +47,7 @@ Freigeschaltet wird auf drei Wegen:
 | **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
 
 Dazu kommen ein **Ding-Dong** beim Klingeln, ein **Live-Bild** im Browser und
-**Push-Meldungen mit Foto** aufs Handy (Telegram), wenn jemand
+**Push-Meldungen mit Foto** aufs Handy (App ntfy), wenn jemand
 klingelt oder der Alarm losgeht.
 
 > **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
@@ -181,7 +181,7 @@ flowchart LR
 
     HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
     WEB <-->|WLAN| BROWSER["💻 Browser"]
-    WEB -->|Internet| PUSH["📱 Push<br/>Telegram"]
+    WEB -->|Internet| PUSH["📱 Push<br/>ntfy"]
 ```
 
 | Knoten | Aufgabe |
@@ -347,7 +347,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
 | Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
 
-5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
+5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `NTFY_THEMA` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
 
@@ -387,20 +387,21 @@ Hauptknoten einschalten – dann gelten wieder die Startwerte.
 | `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
-| `/einstellungen` | geltende Zeiten und ob Telegram eingerichtet ist (GET) |
+| `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
 | `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
 
 ### 📱 Push-Meldungen
 
-Bei Klingel und Alarm schickt ein eigener **Telegram-Bot** eine Meldung
-**mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
-antwortet. Jede Meldung enthält den Link zum Dashboard (geht im eigenen WLAN).
+Bei Klingel und Alarm schickt der Kameraknoten über **ntfy** (`ntfy.sh`) eine
+Meldung **mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
+antwortet. Antippen der Meldung öffnet das Dashboard (geht im eigenen WLAN).
+Kein Konto und kein Token nötig.
 
 | Schritt | Was |
 |---|---|
-| 1 | In Telegram `@BotFather` öffnen, `/newbot` – am Ende kommt der **Token** → `TELEGRAM_TOKEN` |
-| 2 | Den neuen Bot öffnen und **Starten** drücken (oder eine Gruppe mit allen und dem Bot anlegen und dort `/start` schreiben) |
-| 3 | Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen – die Zahl bei `"chat":{"id":…}` ist die **Chat-ID** → `TELEGRAM_CHAT` |
+| 1 | App **ntfy** aufs Handy laden (Android/iPhone, kostenlos) |
+| 2 | In der App **+** tippen und das Thema aus `NTFY_THEMA` in `zugangsdaten.h` abonnieren – mehrere Personen abonnieren dasselbe Thema |
+| 3 | Eigenes Thema? Langen, zufälligen Namen bei `NTFY_THEMA` eintragen – **wer den Namen kennt, liest mit** |
 
 Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
 das Ergebnis steht danach unter „Ereignisse“.
@@ -409,7 +410,7 @@ E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
 
-> ⚠️ Die echten Zugangsdaten (WLAN, Telegram-Token) stehen in `zugangsdaten.h`
+> ⚠️ Die echten Zugangsdaten (WLAN, ntfy-Thema) stehen in `zugangsdaten.h`
 > und liegen mit im Repo – das geht nur, solange es **privat** bleibt. Vor
 > einem Veröffentlichen die Datei entfernen und die Passwörter ändern.
 
@@ -443,7 +444,7 @@ Kameraknoten, in `zugangsdaten.h`:
 |---|:---:|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
 | `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
-| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
+| `NTFY_THEMA` | leer = aus | Push über ntfy – Thema in der App abonnieren |
 
 Kameraknoten, in `kameraknoten.ino`:
 
