@@ -9,7 +9,7 @@
     - Freischalten bzw. Alarm ausschalten aus der Ferne ueber das Dashboard
     - Anlage einstellen: PIN am Tastenfeld, Freigabe- und Alarmdauer, Test-Push
     - Ereignisliste (Klingel, Alarm, Freigabe, Verbindung)
-    - Push-Meldungen mit Foto ueber Telegram
+    - Push-Meldungen mit Foto ueber ntfy (App "ntfy" fuers Handy)
 
   Der ESP32-CAM ist NICHT fuer den Alarm zustaendig. Die Alarmlogik liegt
   komplett im ESP8266, damit die Anlage auch ohne Router und Internet
@@ -48,6 +48,7 @@
 #include "esp_camera.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
@@ -55,8 +56,8 @@
 #include <esp_system.h>
 
 // ---------- Anpassen ----------
-// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW, TELEGRAM_TOKEN und TELEGRAM_CHAT
-// stehen in zugangsdaten.h - alle Geheimnisse an einer Stelle.
+// WLAN_SSID, WLAN_PASSWORT, DASHBOARD_PW und NTFY_THEMA stehen in
+// zugangsdaten.h - alle Geheimnisse an einer Stelle.
 #include "zugangsdaten.h"
 
 const char* MDNS_NAME     = "alarmanlage";  // Dashboard auch unter http://alarmanlage.local
@@ -79,8 +80,10 @@ const IPAddress FESTE_IP(192, 168, 178, 250);
 // eine Stufe hoeher; kommt weiter Unterspannung, eine Stufe niedriger.
 const wifi_power_t WLAN_SENDELEISTUNG = WIFI_POWER_13dBm;
 
-// Telegram-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
+// ntfy-Meldungen bei Klingel (mit Foto), Alarm (mit Foto) und wenn der
 // Hauptknoten nicht mehr erreichbar ist. Einrichtung siehe Projektdokumentation.
+// Das Thema (NTFY_THEMA) steht in zugangsdaten.h.
+const char* NTFY_SERVER = "https://ntfy.sh";
 const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine Klingel-Meldung pro 15 s
 
 // Zeitzone fuer die Uhrzeit in Ereignisliste und Push (Deutschland, mit Sommerzeit)
@@ -210,8 +213,11 @@ QueueHandle_t pushWarteschlange = NULL;
 
 // Ergebnis einer Push-Meldung, vom Push-Task zurueck an loop(). Die
 // Ereignisliste wird nur aus loop() heraus beschrieben.
-struct PushErgebnis { uint8_t art; bool gesendet; };
+// code: HTTP-Status von ntfy (200 = gesendet), 0 = kein WLAN, negativ = keine Verbindung.
+struct PushErgebnis { uint8_t art; int code; };
 QueueHandle_t pushErgebnisse = NULL;
+
+bool pushOk(int code) { return code >= 200 && code < 300; }
 
 // ---------- Hilfsfunktionen ----------
 bool zeitBekannt() {
@@ -222,6 +228,22 @@ void uhrzeitText(time_t t, char *ziel, size_t laenge) {
   struct tm zeit;
   localtime_r(&t, &zeit);
   strftime(ziel, laenge, "%H:%M", &zeit);
+}
+
+// Text fuer eine URL aufbereiten (Leerzeichen, Umlaute, Sonderzeichen)
+String urlKodiert(const char *text) {
+  String ergebnis;
+  for (const char *p = text; *p; p++) {
+    uint8_t c = (uint8_t)*p;
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      ergebnis += (char)c;
+    } else {
+      char hex[4];
+      snprintf(hex, sizeof(hex), "%%%02X", c);
+      ergebnis += hex;
+    }
+  }
+  return ergebnis;
 }
 
 void ereignisMerken(const char *text) {
@@ -381,8 +403,8 @@ bool kameraStarten() {
   return true;
 }
 
-// ---------- Push-Meldungen (Telegram) ----------
-bool pushAktiv() { return TELEGRAM_TOKEN[0] != '\0' && TELEGRAM_CHAT[0] != '\0'; }
+// ---------- Push-Meldungen (ntfy) ----------
+bool pushAktiv() { return NTFY_THEMA[0] != '\0'; }
 
 // Aus loop() aufrufen - kehrt sofort zurueck, gesendet wird im Push-Task
 void pushAusloesen(PushArt art) {
@@ -391,47 +413,28 @@ void pushAusloesen(PushArt art) {
   xQueueSend(pushWarteschlange, &a, 0);   // Warteschlange voll: Meldung verwerfen statt warten
 }
 
-// sendPhoto bzw. sendMessage als multipart/form-data
-bool telegramSenden(const char *titel, const char *text, const uint8_t *bild, size_t bildLaenge) {
+// Mit Foto wird das Bild per PUT hochgeladen und der Text als Parameter
+// angehaengt, ohne Foto ist der Text der Inhalt. Antippen der Meldung
+// oeffnet das Dashboard (klappt im eigenen WLAN).
+// Rueckgabe: HTTP-Statuscode (200 = gesendet), negativ = keine Verbindung.
+int ntfySenden(const char *titel, const char *text, const char *tags, uint8_t prio,
+               const uint8_t *bild, size_t bildLaenge) {
   WiFiClientSecure client;
   client.setInsecure();   // Zertifikat wird nicht geprueft - siehe "Grenzen" in der Doku
-  if (!client.connect("api.telegram.org", 443)) return false;
+  HTTPClient http;
 
-  const char *grenze = "AlarmanlageGrenze7d3f";
-  String kopf = String("--") + grenze + "\r\n" +
-                "Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + TELEGRAM_CHAT + "\r\n" +
-                "--" + grenze + "\r\n" +
-                "Content-Disposition: form-data; name=\"" + (bild ? "caption" : "text") + "\"\r\n\r\n" +
-                titel + "\n" + text + "\r\n";
-  if (bild) {
-    kopf += String("--") + grenze + "\r\n" +
-            "Content-Disposition: form-data; name=\"photo\"; filename=\"bild.jpg\"\r\n" +
-            "Content-Type: image/jpeg\r\n\r\n";
-  }
-  String ende = String(bild ? "\r\n" : "") + "--" + grenze + "--\r\n";
-  size_t laenge = kopf.length() + (bild ? bildLaenge : 0) + ende.length();
+  String dashboard = String("http://") + WiFi.localIP().toString();
+  String url = String(NTFY_SERVER) + "/" + NTFY_THEMA +
+               "?title=" + urlKodiert(titel) + "&tags=" + tags + "&priority=" + String(prio) +
+               "&click=" + urlKodiert(dashboard.c_str());
+  if (bild) url += "&filename=bild.jpg&message=" + urlKodiert(text);
 
-  client.print(String("POST /bot") + TELEGRAM_TOKEN + (bild ? "/sendPhoto" : "/sendMessage") + " HTTP/1.1\r\n" +
-               "Host: api.telegram.org\r\n" +
-               "Content-Type: multipart/form-data; boundary=" + grenze + "\r\n" +
-               "Content-Length: " + String((unsigned long)laenge) + "\r\n" +
-               "Connection: close\r\n\r\n");
-  client.print(kopf);
-  if (bild) {
-    for (size_t i = 0; i < bildLaenge; i += 1024) {
-      size_t n = bildLaenge - i;
-      if (n > 1024) n = 1024;
-      client.write(bild + i, n);
-    }
-  }
-  client.print(ende);
-
-  // Erste Zeile der Antwort, z. B. "HTTP/1.1 200 OK"
-  unsigned long start = millis();
-  while (client.connected() && !client.available() && millis() - start < 15000) delay(10);
-  String status = client.readStringUntil('\n');
-  client.stop();
-  return status.indexOf(" 200") > 0;
+  if (!http.begin(client, url)) return -1;
+  http.setTimeout(15000);
+  int code = bild ? http.PUT((uint8_t *)bild, bildLaenge)
+                  : http.POST((uint8_t *)text, strlen(text));
+  http.end();
+  return code;
 }
 
 void pushAufgabe(void *parameter) {
@@ -439,37 +442,49 @@ void pushAufgabe(void *parameter) {
   for (;;) {
     if (xQueueReceive(pushWarteschlange, &art, portMAX_DELAY) != pdTRUE) continue;
 
-    PushErgebnis ergebnis = { art, false };
+    PushErgebnis ergebnis = { art, 0 };
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Push: kein WLAN - Meldung verworfen");
       xQueueSend(pushErgebnisse, &ergebnis, 0);
       continue;
     }
 
+    // tags = Symbol in der ntfy-App, prio 5 = dringend (lauter, laenger)
     const char *titel;
     const char *text;
+    const char *tags;
+    uint8_t     prio;
     bool        mitFoto = true;
     switch (art) {
-      case PUSH_KLINGEL: titel = "Es hat geklingelt"; text = "Jemand steht vor der Tür.";                     break;
-      case PUSH_ALARM:   titel = "ALARM";             text = "Die Alarmanlage hat ausgelöst.";                break;
-      case PUSH_TEST:    titel = "Test";              text = "Push-Meldungen der Alarmanlage funktionieren."; break;
+      case PUSH_KLINGEL:
+        titel = "Es hat geklingelt"; text = "Jemand steht vor der Tür.";
+        tags = "bell"; prio = 4;
+        break;
+      case PUSH_ALARM:
+        titel = "ALARM"; text = "Die Alarmanlage hat ausgelöst.";
+        tags = "rotating_light"; prio = 5;
+        break;
+      case PUSH_TEST:
+        titel = "Test"; text = "Push-Meldungen der Alarmanlage funktionieren.";
+        tags = "white_check_mark"; prio = 3;
+        break;
       default:
-        titel   = "Alarmanlage nicht erreichbar";
-        text    = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
-        mitFoto = false;
+        titel = "Alarmanlage nicht erreichbar";
+        text  = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
+        tags = "warning"; prio = 4; mitFoto = false;
         break;
     }
 
-    // Uhrzeit und Link zum Dashboard anhaengen (der Link geht im eigenen WLAN)
-    char uhr[16] = "";
+    // Uhrzeit anhaengen. Den Link zum Dashboard traegt die Meldung selbst:
+    // Antippen oeffnet es (im eigenen WLAN).
+    char zeile[160];
     if (zeitBekannt()) {
-      char hhmm[8];
-      uhrzeitText(time(nullptr), hhmm, sizeof(hhmm));
-      snprintf(uhr, sizeof(uhr), " (%s Uhr)", hhmm);
+      char uhr[8];
+      uhrzeitText(time(nullptr), uhr, sizeof(uhr));
+      snprintf(zeile, sizeof(zeile), "%s (%s Uhr)", text, uhr);
+    } else {
+      snprintf(zeile, sizeof(zeile), "%s", text);
     }
-    char zeile[192];
-    snprintf(zeile, sizeof(zeile), "%s%s\nDashboard: http://%s", text, uhr,
-             WiFi.localIP().toString().c_str());
 
     // Foto kopieren und den Kamerapuffer gleich zurueckgeben - das Hochladen
     // dauert, und so lange fehlte dem Live-Bild sonst ein Puffer.
@@ -487,8 +502,9 @@ void pushAufgabe(void *parameter) {
       }
     }
 
-    ergebnis.gesendet = telegramSenden(titel, zeile, bild, bildLaenge);
-    Serial.printf("Push Telegram: %s\n", ergebnis.gesendet ? "gesendet" : "FEHLER");
+    ergebnis.code = ntfySenden(titel, zeile, tags, prio, bild, bildLaenge);
+    if (pushOk(ergebnis.code)) Serial.println("Push ntfy: gesendet");
+    else                       Serial.printf("Push ntfy: FEHLER (%d)\n", ergebnis.code);
     free(bild);
     xQueueSend(pushErgebnisse, &ergebnis, 0);
   }
@@ -500,8 +516,16 @@ void pushErgebnisseAuswerten() {
   if (!pushErgebnisse) return;
   PushErgebnis e;
   while (xQueueReceive(pushErgebnisse, &e, 0) == pdTRUE) {
-    if (e.art == PUSH_TEST) ereignisMerken(e.gesendet ? "Test-Push: Telegram ok" : "Test-Push: Telegram FEHLER");
-    else if (!e.gesendet)   ereignisMerken("Push: Telegram FEHLER");
+    bool ok = pushOk(e.code);
+    if (e.art != PUSH_TEST && ok) continue;
+
+    // Code 0 = kein WLAN, negativ = ntfy.sh nicht erreichbar, 429 = zu viele Meldungen
+    const char *was = e.art == PUSH_TEST ? "Test-Push" : "Push";
+    char text[64];
+    if (ok)                snprintf(text, sizeof(text), "%s: ntfy ok", was);
+    else if (e.code == 0)  snprintf(text, sizeof(text), "%s: ntfy FEHLER (kein WLAN)", was);
+    else                   snprintf(text, sizeof(text), "%s: ntfy FEHLER (Code %d)", was, e.code);
+    ereignisMerken(text);
   }
 }
 
@@ -1038,7 +1062,7 @@ function anlageZeigen(a){
   if(a.standardPw)h+='Achtung: Das Dashboard-Passwort ist noch "geheim" - in zugangsdaten.h bei DASHBOARD_PW ändern!';
   $('anlageHinweis').textContent=h;
   if(a.bekannt){$('mind').value=a.mind;$('hoechst').value=a.hoechst;$('alarmd').value=a.alarm;}
-  $('pushinfo').textContent='Telegram: '+(a.telegram?'eingerichtet':'aus - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen');
+  $('pushinfo').textContent='ntfy: '+(a.ntfy?'eingerichtet':'aus - NTFY_THEMA in zugangsdaten.h eintragen');
 }
 function anlageLaden(){fetch('/einstellungen').then(r=>r.json()).then(anlageZeigen).catch(()=>{});}
 $('anlage').addEventListener('toggle',()=>{if($('anlage').open)anlageLaden();});
@@ -1194,7 +1218,7 @@ void handleEinstellungen() {
                 ",\"mind\":" + String(anlageFreigabeS) +
                 ",\"hoechst\":" + String(anlageFreigabeMaxS) +
                 ",\"alarm\":" + String(anlageAlarmS) +
-                ",\"telegram\":" + (pushAktiv() ? "true" : "false") +
+                ",\"ntfy\":" + (pushAktiv() ? "true" : "false") +
                 ",\"standardPw\":" + (strcmp(DASHBOARD_PW, "geheim") == 0 ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
@@ -1270,11 +1294,11 @@ void handlePin() {
   }
 }
 
-// POST: Test-Push an alle eingerichteten Dienste
+// POST: Test-Push ueber ntfy
 void handlePushTest() {
   if (!passwortPruefen()) return;
   if (!pushAktiv()) {
-    server.send(400, "text/plain", "Telegram ist nicht eingerichtet - TELEGRAM_TOKEN und TELEGRAM_CHAT in zugangsdaten.h eintragen");
+    server.send(400, "text/plain", "ntfy ist nicht eingerichtet - NTFY_THEMA in zugangsdaten.h eintragen");
     return;
   }
   pushAusloesen(PUSH_TEST);
@@ -1353,7 +1377,7 @@ void setup() {
     pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
     pushErgebnisse    = xQueueCreate(5, sizeof(PushErgebnis));
     xTaskCreate(pushAufgabe, "push", 16384, NULL, 1, NULL);
-    Serial.println("Push aktiv: Telegram");
+    Serial.printf("Push aktiv: ntfy, Thema %s\n", NTFY_THEMA);
   }
 
   if (grund) {

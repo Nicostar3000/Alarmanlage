@@ -594,12 +594,12 @@ Ordner `kameraknoten`:
 
 - `WLAN_SSID` und `WLAN_PASSWORT`
 - `DASHBOARD_PW` – das Passwort fürs Freischalten aus der Ferne
-- optional `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` für Push-Meldungen aufs
-  Handy (siehe Abschnitt 7)
+- optional `NTFY_THEMA` für Push-Meldungen aufs Handy über die App ntfy
+  (siehe Abschnitt 7)
 
 Das Repo ist privat, deshalb liegt `zugangsdaten.h` mit auf GitHub. Soll es
 einmal öffentlich werden, die Datei vorher aus dem Repo nehmen und alle
-Passwörter und den Telegram-Token ändern – im Git-Verlauf stehen sie sonst
+Passwörter und das ntfy-Thema ändern – im Git-Verlauf stehen sie sonst
 weiter.
 
 Im Sketch `kameraknoten/kameraknoten.ino` selbst steht nur noch `FESTE_IP`,
@@ -703,9 +703,9 @@ Hier lässt sich ändern, was sonst im Sketch des Hauptknotens stünde:
   Mindestdauer, Alarm 5–600 s) und meldet zurück, was jetzt gilt.
 - **PIN am Tastenfeld** – zweimal eingeben, 4 bis 8 Zeichen aus 0–9 und A–D.
   Die alte PIN zeigt das Dashboard nie an; sie liegt nur im Hauptknoten.
-- **Test-Push senden** – schickt eine Probemeldung mit Foto an alle
-  eingerichteten Dienste. Ob sie angekommen ist, steht wenige Sekunden später
-  unter „Ereignisse“: `Test-Push: Telegram ok` oder `Test-Push: Telegram FEHLER`.
+- **Test-Push senden** – schickt eine Probemeldung mit Foto über ntfy. Ob sie
+  angekommen ist, steht wenige Sekunden später unter „Ereignisse“:
+  `Test-Push: ntfy ok` oder `Test-Push: ntfy FEHLER (…)`.
 
 Alles hier braucht das Dashboard-Passwort und zählt zur selben Sperre wie
 das Freischalten. Steht `DASHBOARD_PW` noch auf `geheim`, warnt die Seite.
@@ -838,7 +838,7 @@ keine WLAN-Trennung, sondern ein Neustart – dann siehe „Absturz“ und
 | `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
 | `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
 | `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
-| `/einstellungen` | geltende Zeiten und ob Telegram eingerichtet ist (GET) |
+| `/einstellungen` | geltende Zeiten und ob ntfy eingerichtet ist (GET) |
 | `/zeiten` | Freigabe- und Alarmzeiten ändern (POST: `pw`, `mind`, `hoechst`, `alarm`) |
 | `/pin` | PIN am Tastenfeld ändern (POST: `pw`, `pin`) |
 | `/pushtest` | Test-Push senden (POST: `pw`) |
@@ -848,54 +848,45 @@ Browserverlauf.
 
 ### Push-Meldungen aufs Handy
 
-Der Kameraknoten schickt über einen eigenen **Telegram-Bot** eine Meldung,
+Der Kameraknoten schickt über die App **ntfy** (Server `ntfy.sh`) eine
+Meldung,
 
 - wenn jemand klingelt – mit Foto, höchstens eine pro 15 s,
-- bei Alarm – mit Foto,
+- bei Alarm – mit Foto, als dringende Meldung,
 - wenn der Hauptknoten nicht mehr antwortet – als Text.
 
-Jede Meldung enthält Uhrzeit und den Link zum Dashboard. Der Link geht im
-eigenen WLAN, von unterwegs nur über einen Tunnel (siehe Abschnitt 10).
-E-Mail ist absichtlich nicht dabei: Sie braucht ein Mailkonto mit
-App-Passwort und eine zusätzliche Bibliothek, kommt oft mit Verzögerung an
-und ist für ein schnelles „Es klingelt“ der schlechteste Weg.
+Jede Meldung enthält die Uhrzeit. **Antippen öffnet das Dashboard** – das
+klappt im eigenen WLAN, von unterwegs nur über einen Tunnel (siehe
+Abschnitt 10). E-Mail ist absichtlich nicht dabei: Sie braucht ein Mailkonto
+mit App-Passwort und eine zusätzliche Bibliothek, kommt oft mit Verzögerung
+an und ist für ein schnelles „Es klingelt“ der schlechteste Weg.
 
-**Einrichten:**
+**Einrichten** – kein Konto, kein Token nötig:
 
-1. **Telegram** aufs Handy laden (Android und iOS, kostenlos) und ein Konto
-   anlegen, falls ihr noch keins habt.
-2. In Telegram den Kontakt **`@BotFather`** suchen (blauer Haken), `/newbot`
-   schicken und den Anweisungen folgen: erst einen Anzeigenamen, z. B.
-   `Alarmanlage`, dann einen Benutzernamen, der auf `bot` endet, z. B.
-   `alarmanlage_lf7_bot`. Am Ende schickt BotFather den **Token**, z. B.
-   `123456789:AAH…` – in `zugangsdaten.h` bei `TELEGRAM_TOKEN` eintragen.
-3. Festlegen, wer die Meldungen bekommt:
-   - **nur eine Person:** den neuen Bot öffnen (Link in der Nachricht von
-     BotFather) und **Starten** drücken.
-   - **mehrere Personen:** eine Telegram-Gruppe mit allen anlegen, den Bot
-     als Mitglied hinzufügen und in der Gruppe `/start` schreiben.
-4. Im Browser diese Adresse öffnen, mit eurem Token statt `<TOKEN>`:
-   ```
-   https://api.telegram.org/bot<TOKEN>/getUpdates
-   ```
-   In der Antwort steht `"chat":{"id":123456789,…}` – diese Zahl ist die
-   **Chat-ID**. Bei einer Gruppe ist sie negativ, z. B. `-1001234567890`;
-   das Minus gehört dazu. Bei `TELEGRAM_CHAT` eintragen. Steht dort nur
-   `"result":[]`, in Schritt 3 noch einmal etwas schreiben und neu laden.
+1. App **„ntfy“** aufs Handy laden (Android: Play Store oder F-Droid,
+   iPhone: App Store; kostenlos).
+2. In der App auf **+** tippen und das Thema aus `zugangsdaten.h` abonnieren,
+   also den Wert von `NTFY_THEMA` (z. B. `alarmanlage-…`). Server bleibt
+   `ntfy.sh`. Mehrere Personen abonnieren einfach dasselbe Thema.
+3. Eigenes Thema gewünscht: einen **langen, zufälligen Namen** ausdenken,
+   bei `NTFY_THEMA` eintragen und in der App abonnieren. **Der Name ist das
+   einzige Geheimnis** – wer ihn kennt, liest mit. Also nicht einfach
+   `alarmanlage` nehmen.
 
-Flashen, dann steht im Monitor `Push aktiv: Telegram`. Zum Prüfen im
+Flashen, dann steht im Monitor `Push aktiv: ntfy, Thema …`. Zum Prüfen im
 Dashboard unter „Anlage einstellen“ auf **Test-Push senden** drücken – ein
 paar Sekunden später ist die Meldung mit Foto auf dem Handy, und unter
-„Ereignisse“ steht `Test-Push: Telegram ok`. Schlägt eine echte Meldung
-fehl, steht das ebenfalls dort.
+„Ereignisse“ steht `Test-Push: ntfy ok`. Schlägt eine echte Meldung fehl,
+steht das ebenfalls dort, mit dem Fehlercode von ntfy.
 
 Push braucht Internet. Fällt es aus, laufen Anlage und Dashboard weiter,
 nur die Meldungen kommen nicht an.
 
-> **Den Token nur in ein privates Repo** – genau wie das WLAN-Passwort. Er
+> **Das Thema nur in ein privates Repo** – genau wie das WLAN-Passwort. Es
 > steht in `zugangsdaten.h`; vor einem Veröffentlichen die Datei entfernen
-> und bei BotFather mit `/revoke` einen neuen Token holen. Wer den Token hat,
-> kann als euer Bot schreiben.
+> und ein neues Thema wählen (in der App das alte abbestellen, das neue
+> abonnieren). Wer das Thema kennt, kann mitlesen und selbst Meldungen
+> schicken.
 
 ---
 
@@ -932,7 +923,7 @@ In `zugangsdaten.h`:
 |---|---|
 | `WLAN_SSID` / `WLAN_PASSWORT` | Zugangsdaten |
 | `DASHBOARD_PW` | Passwort fürs Freischalten – lang wählen, nicht `geheim` lassen |
-| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | Push über Telegram; leer = aus (siehe Abschnitt 7) |
+| `NTFY_THEMA` | Push über ntfy; leer = aus (siehe Abschnitt 7) |
 
 In `kameraknoten.ino`:
 
@@ -979,11 +970,11 @@ Code.
 | Ereignis `Neustart (…), Kamera auf Standard` | der Kameraknoten ist abgestürzt; der Grund steht in Klammern, siehe Abschnitt 7 „Absturz“ |
 | Dashboard zeigt „Einzelbilder“ statt „Live“ | ein anderer Browser oder Tab streamt schon – schließen, nach spätestens 20 s kommt „Live“; sonst wird Port 81 im Netz blockiert |
 | Bild ruckelt | unter dem Bild auf „Einzelbilder“ umschalten; unter „Kamera“ kleinere Auflösung oder mehr Kompression; Signalstärke oben rechts prüfen |
-| Bild geht beim Klingeln nicht an | Das Dashboard muss offen sein – es merkt das Klingeln beim nächsten Abruf (alle 1,5 s). Bei geschlossenem Dashboard kommt nur die Telegram-Meldung mit Foto |
+| Bild geht beim Klingeln nicht an | Das Dashboard muss offen sein – es merkt das Klingeln beim nächsten Abruf (alle 1,5 s). Bei geschlossenem Dashboard kommt nur die ntfy-Meldung mit Foto |
 | Bild friert ein, oben links steht oft „Verbinde neu …“ | WLAN zu schwach oder gestört – Kamera näher an den Router, kleinere Auflösung; steht unter „Ereignisse“ `Kamera hing` oder `Unterspannung`, siehe Abschnitt 7 „Einfrieren“ |
 | Kamera fliegt aus dem WLAN bzw. Hotspot | Grund unter „Ereignisse“ (`WLAN weg: …`) und Signalstärke oben rechts im Bild ansehen – siehe Abschnitt 7 „WLAN und Handy-Hotspot“ |
 | Dashboard im Hotspot nicht unter der festen IP erreichbar | Hotspots haben ein eigenes Netz, die feste IP greift dort nicht – Adresse aus dem Monitor oder der Geräteliste des Hotspots nehmen |
-| Push kommt nicht an | Monitor zeigt `Push Telegram: FEHLER`: Token und Chat-ID prüfen (bei einer Gruppe mit Minus); dem Bot zuerst selbst eine Nachricht schicken bzw. `/start` in der Gruppe; ohne Internet geht kein Push |
+| Push kommt nicht an | Monitor zeigt `Push ntfy: gesendet`, aber nichts auf dem Handy: in der App genau das Thema aus `NTFY_THEMA` abonniert? Akku-Optimierung für ntfy ausschalten. Monitor zeigt `Push ntfy: FEHLER (…)`: negative Zahl = `ntfy.sh` nicht erreichbar (Internet prüfen), `429` = zu viele Meldungen, kurz warten; ohne Internet geht kein Push |
 | Ereignisse ohne Uhrzeit, nur „vor … min“ | Kameraknoten kommt nicht ins Internet (NTP) – Dashboard geht trotzdem |
 | Upload am ESP8266 startet nicht | Buzzer-Kabel von RX und Draht von D3 abziehen |
 | Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 oder D4 auf LOW – siehe Schritt 15, Test 6 |
@@ -1025,8 +1016,9 @@ benannt:
   (`setInsecure()`). Verschlüsselt ist die Verbindung trotzdem, aber jemand,
   der sich gezielt dazwischenschaltet, könnte mitlesen. Für ein
   Funktionsmuster vertretbar, für eine echte Anlage nicht.
-- Der Telegram-Token steht im Klartext in `zugangsdaten.h` und
-  damit auch im Flash des ESP32-CAM.
+- Das ntfy-Thema steht im Klartext in `zugangsdaten.h` und damit auch im
+  Flash des ESP32-CAM. Wer es kennt, liest mit. Fotos liegen bei `ntfy.sh`
+  ein paar Stunden zum Abruf bereit.
 - Das Live-Bild kann immer nur ein Browser gleichzeitig streamen.
 
 ---
