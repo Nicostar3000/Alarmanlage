@@ -6,10 +6,10 @@ Zwei Boards:
   Hier liegt die komplette Alarmlogik.
   Sketch: `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino`
 - **Kameraknoten** – ESP32-CAM mit Kamera, Klingelknopf, Webdashboard und
-  Push-Meldungen. Reiner Komfort, die Anlage läuft auch ohne ihn weiter.
-  Sketch: `kameraknoten/kameraknoten.ino` plus `stream.cpp` im selben Ordner
-  (nicht das `CameraWebServer`-Beispiel – das spricht nicht mit dem
-  Hauptknoten)
+  Push-Meldungen über die App ntfy. Reiner Komfort, die Anlage läuft auch
+  ohne ihn weiter.
+  Sketch: `kameraknoten/kameraknoten.ino`, eine einzige Datei (nicht das
+  `CameraWebServer`-Beispiel – das spricht nicht mit dem Hauptknoten)
 
 Stromversorgung beim Aufbau und Testen: **je ein USB-Kabel pro Board.**
 
@@ -37,7 +37,7 @@ Rest des Hauptknotens:
 |---|---|---|
 | HC-SR04 (alle 4) | `VIN` | 5 V |
 | PCF8574 (beide) | `3V3` | 3,3 V |
-| Buzzer | `3V3`, Signal an `RX` | 3,3 V |
+| Buzzer | `3V3`, Signal an Expander #2 `P0` | 3,3 V |
 
 > **Die Expander müssen an 3,3 V, nicht an 5 V.** Auf den Modulen sitzen
 > Pull-up-Widerstände an SDA und SCL, die auf VCC gehen. Bei 5 V lägen dann
@@ -83,7 +83,7 @@ Lötbrücken bzw. Jumper-Kappen an A0, A1, A2 ein:
 | Expander | Adresse | A0 | A1 | A2 | Aufgabe |
 |---|---|---|---|---|---|
 | #1 | 0x20 | GND | GND | GND | Tastenfeld |
-| #2 | 0x21 | **VCC** | GND | GND | Innentaster |
+| #2 | 0x21 | **VCC** | GND | GND | Buzzer, Innentaster |
 
 Bei Modulen mit nur zwei Stiftreihen gilt: Kappe drauf = HIGH, Kappe ab =
 LOW. Dann ergibt sich ab Werk 0x27, und für #2 ziehst du die A0-Kappe ab
@@ -105,13 +105,8 @@ I2C-Geräte“ ausgibt – diese Werte kommen in `ADR_KEYPAD` und `ADR_IO`.
 | ECHO Sensor 4 (über Teiler) | D0 | 16 |
 | Link RX (vom ESP32-CAM) | D3 | 0 |
 | Link TX (zum ESP32-CAM) | D4 | 2 |
-| Buzzer `S` | RX | 3 |
 
-Alle Pins sind jetzt belegt.
-
-> **Vor jedem Upload auf den ESP8266 das Buzzer-Kabel von RX abziehen**, sonst
-> bricht der Upload mit `Timed out waiting for packet header` ab. Danach
-> wieder anstecken.
+`RX` und `TX` bleiben frei – über sie laufen Upload und serieller Monitor.
 
 Die Echo-Leitungen müssen **direkt an den ESP**. Die Pulse sind 60 bis
 1500 Mikrosekunden lang, ein I2C-Zugriff dauert schon über 100 µs – über den
@@ -128,7 +123,8 @@ Expander gemessen kommt nur Müll heraus.
 | Link RX (vom ESP8266) | GPIO13 |
 
 Mehr braucht der Kameraknoten nicht. Die Kamera selbst ist fest verdrahtet,
-und GPIO4 ist die grelle Blitz-LED – die lässt du besser in Ruhe.
+und GPIO4 ist die grelle Blitz-LED auf der Platine – dort nichts anschließen.
+Der Sketch dimmt sie selbst („Licht“ im Dashboard).
 
 > **Nur den GND neben 5V benutzen.** Der mit GND beschriftete Pin zwischen
 > IO0 und VCC ist bei manchen Boards kein Masse-Pin – steckt dort das
@@ -158,30 +154,27 @@ Pads ist es umgekehrt – dann im Sketch die beiden Vierergruppen
 
 Dazu `VCC` an 3V3, `GND` an GND, `SDA` an D1, `SCL` an D2.
 
-## Verkabelung Expander #2 (0x21, Innentaster)
+## Verkabelung Expander #2 (0x21, Buzzer und Innentaster)
 
 | Anschluss | Expander |
 |---|---|
+| Buzzer `S` | P0 |
 | Innentaster | P1 |
+
+Buzzer: `+` (Mitte) an **3V3**, `−` an GND, `S` an P0. Der Sketch schaltet
+P0 auf LOW, um den Buzzer einzuschalten (aktiv-LOW): Der PCF8574 kann einen
+Pin nur kräftig nach Masse ziehen, nach 3,3 V liefert er nur einen schwachen
+Strom.
 
 Innentaster: ein Bein an P1, das andere an GND. Der 4-polige Taster hat
 intern zwei fest verbundene Paare – nimm zwei **diagonal**
 gegenüberliegende Beine, dann liegst du garantiert richtig.
 
-P0 bleibt frei – der Sketch prüft daran, ob die Abfrage des Expanders
-geklappt hat. Dort nichts anschließen. Dazu `VCC` an 3V3, `GND` an GND,
-`SDA` an D1, `SCL` an D2.
-
-## Buzzer (direkt am NodeMCU)
-
-| Buzzer | NodeMCU |
-|---|---|
-| `+` (Mitte) | 3V3 |
-| `−` | GND |
-| `S` | RX (GPIO3) |
+Dazu `VCC` an 3V3, `GND` an GND, `SDA` an D1, `SCL` an D2.
 
 Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
-`S` auf HIGH schaltet ihn ein.
+Ein passiver Buzzer bräuchte eine Wechselspannung in Tonhöhe – die kann der
+Expander über I2C nicht schnell genug erzeugen.
 
 ## Spannungsteiler (4× identisch)
 
@@ -218,27 +211,26 @@ Die Gegenseite sollte glatt sein, der Schall muss zurückkommen.
 
 1. Bibliotheken installieren: **Keypad** (Mark Stanley) und **Keypad_I2C**
    (Joe Young). Für den ESP32-CAM zusätzlich das Boardpaket „esp32".
-2. Im Ordner `kameraknoten` in `zugangsdaten.h` `WLAN_SSID`,
+2. Im Kameraknoten oben im Konfigurationsblock `WLAN_SSID`,
    `WLAN_PASSWORT` und `DASHBOARD_PW` prüfen. Für Push-Meldungen aufs Handy
-   zusätzlich `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` – Einrichtung in der
-   Projektdokumentation, Abschnitt 7.
-3. Beide Sketches flashen (beim Hauptknoten vorher Buzzer-Kabel von RX
-   abziehen). Board für den Kameraknoten: **AI Thinker ESP32-CAM**,
-   Partition Scheme **Huge APP (3MB No OTA/1MB SPIFFS)**.
+   `NTFY_THEMA` – in der App „ntfy“ dasselbe Thema abonnieren, Einrichtung
+   in der Projektdokumentation, Abschnitt 7.
+3. Beide Sketches flashen. Board für den Kameraknoten: **AI Thinker
+   ESP32-CAM**, Partition Scheme **Huge APP (3MB No OTA/1MB SPIFFS)**, PSRAM
+   **Enabled**.
 4. Seriellen Monitor auf **115200 Baud**. Der Kameraknoten zeigt beim Start
    die IP-Adresse des Dashboards, alternativ geht `http://alarmanlage.local`.
 5. Der Hauptknoten misst beim Start die Grundlinie – **Durchgang dabei frei
    halten**. Die vier Werte sollten grob der Rahmenbreite entsprechen.
-6. Hand in den Durchgang → Alarm-Piepen
-7. Während des Alarms `1234#` → Alarm aus, die Anlage bleibt aber scharf
-8. Noch einmal `1234#` → Bestätigungston, Anlage geht auf FREI, leises Ticken
-9. Durchlaufen → kein Alarm. FREI hält mindestens 5 s, danach schärft die
-   Anlage, sobald der Durchgang 2 s frei ist (spätestens nach 20 s). Das
-   Ticken läuft während der ganzen Freigabe
-10. Dashboard im Browser öffnen: Live-Bild sichtbar, Zustand stimmt
-11. Klingelknopf drücken → Ding-Dong am Buzzer, Meldung im Dashboard, Push
-    aufs Handy (falls eingerichtet)
-12. Im Dashboard Passwort eingeben und freischalten → Anlage geht auf FREI
+6. Hand in den Durchgang → schnelles Alarm-Piepen
+7. `1234#` → Bestätigungston, Anlage geht auf FREI, langsames Piepen (das
+   geht auch während eines Alarms und schaltet ihn dabei aus)
+8. Durchlaufen → kein Alarm. Ist der Durchgang danach 2 s frei, schärft die
+   Anlage wieder. Geht niemand durch, schärft sie nach 20 s
+9. Dashboard im Browser öffnen: Livebild sichtbar, Zustand stimmt
+10. Klingelknopf drücken → dreifacher Ton am Buzzer, Hinweis im Dashboard,
+    Push mit Foto aufs Handy (falls eingerichtet)
+11. Im Dashboard Passwort eingeben und freischalten → Anlage geht auf FREI
 
 Nach jeder Änderung an der Sensormontage neu starten, damit die Grundlinie
 neu gemessen wird.
@@ -261,42 +253,44 @@ zeigt auf etwas Bewegliches.
 **Alarm löst gar nicht aus:** Grundlinie wurde gemessen, während etwas im
 Weg stand. Durchgang frei räumen, Reset drücken.
 
-**Beim Start `KEIN ECHO - wird NICHT ueberwacht`:** Dieser Sensor ist falsch
-verkabelt oder bekommt keinen Schall zurück. Prüfen, dann Reset.
-
-**Alarm mit `seit 3 s kein Echo` im Monitor:** Ein Sensor ist abgedeckt, ein
-Kabel locker oder der Sensor verrutscht. Das ist Absicht – so fällt auf, wenn
-jemand einen Sensor zuhält.
+**Beim Start `KEIN ECHO`:** Dieser Sensor ist falsch verkabelt oder bekommt
+keinen Schall zurück (5 V, GND, Trig an D8, Echo über den Spannungsteiler).
+Prüfen, dann Reset.
 
 **Keypad reagiert falsch:** `zeilenPins` und `spaltenPins` im Sketch
 tauschen.
 
-**Buzzer bleibt stumm oder klickt nur:** Es ist ein passiver Buzzer. Im
-Sketch `PASSIV_HZ` auf z. B. 2000 setzen.
+**Buzzer bleibt stumm oder klickt nur:** Es ist ein passiver Buzzer – der
+Sketch braucht einen aktiven (KY-012). Oder `S` hängt nicht an P0 von
+Expander #2.
 
-**Ticken bei FREI zu laut:** `BUZZER_LEISE_PWM` oder `FREI_TICK_MS`
-verkleinern; `FREI_TICK_MS = 0` schaltet es ganz ab.
+**Buzzer piept dauernd:** `S` an P0 und `+` an 3V3 prüfen; steht im Monitor
+`Expander Buzzer/Taster (0x21): FEHLT`, antwortet der zweite Expander nicht.
 
-**Anlage springt nach der Freigabe sofort wieder auf SCHARF:** Alter
-Sketch-Stand. Den aktuellen `alarmanlage_hauptknoten.ino` flashen.
+**Anlage springt nach der Freigabe sofort wieder auf SCHARF:** Jemand stand
+noch in der Messlinie und ist 2 s danach wieder raus – das gilt als
+Durchgang. Erst freischalten, dann zügig durchgehen.
 
 **Kamerabild bleibt schwarz, `Camera probe failed`:** Flachbandkabel sitzt
 nicht richtig. Stecker vorsichtig öffnen, Kabel neu einschieben, schließen.
 
-**`Brownout detector was triggered` bzw. `Neustart (Unterspannung)`:** Die
-Spannung bricht ein. USB-Netzteil mit mindestens 1 A statt Laptop-Port,
-kürzeres Kabel, kurze Drähte vom Adapter zum ESP32-CAM, ein Elko mit
-470–1000 µF zwischen `5V` und `GND` direkt am Board, oder
-`WLAN_SENDELEISTUNG` im Kameraknoten eine Stufe senken – Details in der
-Projektdokumentation, Abschnitt 4.
+**`Brownout detector was triggered`, der Kameraknoten startet immer wieder
+neu:** Die Spannung bricht ein. USB-Netzteil mit mindestens 1 A statt
+Laptop-Port, kürzeres Kabel, kurze Drähte vom Adapter zum ESP32-CAM, ein
+Elko mit 470–1000 µF zwischen `5V` und `GND` direkt am Board, Licht im
+Dashboard aus – Details in der Projektdokumentation, Abschnitt 4.
 
-**Dashboard zeigt „Keine Verbindung zur Anlage“ oder Freischalten wirkt
+**Dashboard zeigt „Anlage nicht verbunden“ oder Freischalten wirkt
 nicht:** Der Hauptknoten ist aus, die zwei Link-Drähte sind nicht
 gekreuzt, die GND der Boards sind nicht verbunden, oder auf dem ESP32-CAM
 läuft noch das `CameraWebServer`-Beispiel statt `kameraknoten.ino`.
 
-**Upload am ESP8266 startet nicht:** Buzzer-Kabel von RX und Draht von D3
-abziehen. D3 ist auch die FLASH-Taste.
+**Push kommt nicht an:** In der ntfy-App genau das Thema aus `NTFY_THEMA`
+abonniert? Im Dashboard unter „Technik“ steht, wie die letzte Meldung
+ausgegangen ist (`Push ok` / `Push Fehler …`). Ohne Internet geht kein Push.
+
+**Upload am ESP8266 startet nicht:** Draht von D3 abziehen. D3 ist auch die
+FLASH-Taste.
 
 **Hauptknoten startet nicht, solange die Kamera aus ist:** Der stromlose
 ESP32-CAM zieht D3 oder D4 auf LOW. Beide Boards aus derselben Quelle

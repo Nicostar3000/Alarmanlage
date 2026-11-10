@@ -6,7 +6,7 @@
 |---|---|
 | Sketch ESP8266 (Hauptknoten) | `neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino` |
 | Sketch ESP32-CAM (Kameraknoten) | `neu/kameraknoten/kameraknoten.ino` |
-| Zugangsdaten Kameraknoten (WLAN, Passwort, Telegram) | `neu/kameraknoten/zugangsdaten.h` – liegt im privaten Repo, vor einem Veröffentlichen entfernen |
+| Zugangsdaten Kameraknoten (WLAN, Passwort, ntfy-Thema) | oben im Konfigurationsblock von `neu/kameraknoten/kameraknoten.ino` – liegt im privaten Repo, vor einem Veröffentlichen durch Platzhalter ersetzen |
 | Ausführliche Doku | `neu/projektdokumentation.md` |
 | Kurzfassung Verkabelung | `neu/anleitung.md` |
 | Steckanleitung Kabel für Kabel | `neu/steckanleitung.md` |
