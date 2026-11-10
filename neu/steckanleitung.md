@@ -69,7 +69,8 @@ A0  RSV RSV SD3 SD2 SD1 CMD SD0 CLK GND 3V3 EN  RST GND  VIN
 Welche Seite oben und welche unten liegt, hängt davon ab, wie herum du das
 Board eingesteckt hast – lies einfach die Beschriftung ab.
 
-Du brauchst: **D0, D1, D2, D3, D4, D5, D6, D7, D8, RX, 3V3, GND, VIN**.
+Du brauchst: **D0, D1, D2, D3, D4, D5, D6, D7, D8, 3V3, GND, VIN**. `RX` und
+`TX` bleiben frei – über sie laufen Upload und serieller Monitor.
 
 ---
 
@@ -242,21 +243,18 @@ Vierergruppen `zeilenPins` und `spaltenPins` tauschen.
 
 ## Teil 7 – Buzzer und Innentaster (5 Kabel)
 
-Buzzer (3 Pins: `S`, Mitte `+`, `−`). Er hängt **direkt am ESP**, nicht am
-Expander:
+Buzzer (3 Pins: `S`, Mitte `+`, `−`). Er hängt am **Expander #2**:
 
 | Nr. | Von | Nach |
 |---|---|---|
 | 22 | Buzzer `+` (Mitte) | untere rote Schiene (3,3 V) |
 | 23 | Buzzer `−` | untere blaue Schiene |
-| 24 | Buzzer `S` | Spalte von ESP `RX` |
+| 24 | Buzzer `S` | Expander #2 `P0` |
 
-> **Kabel 24 vor jedem Upload auf den ESP8266 abziehen.** Über RX kommt der
-> Sketch aufs Board – mit dem Buzzer dran bricht der Upload mit
-> `Timed out waiting for packet header` ab. Danach wieder anstecken.
-
-`P0` von Expander #2 bleibt frei – der Sketch prüft daran, ob die Abfrage
-des Expanders geklappt hat. Dort nichts anschließen.
+Der Sketch schaltet `P0` auf LOW, um den Buzzer einzuschalten. Das ist
+Absicht: Der PCF8574 kann einen Pin nur kräftig nach Masse ziehen, nach
+3,3 V liefert er nur einen schwachen Strom. Er muss ein **aktiver** Buzzer
+sein (KY-012, piept von selbst).
 
 Innentaster (4-polig). Die vier Beine sind paarweise fest verbunden – nimm
 zwei, die sich **diagonal** gegenüberliegen, dann liegst du garantiert
@@ -275,11 +273,10 @@ getrennt.
 ## Teil 8 – Zweiter Test
 
 Im Sketch `alarmanlage_hauptknoten.ino` zuerst die beiden Adresszeilen auf
-deine Werte setzen, dann flashen (Kabel 24 dabei ab, danach wieder dran).
-Monitor auf 115200 Baud.
+deine Werte setzen, dann flashen. Monitor auf 115200 Baud.
 
 Die Sensoren fehlen noch, deshalb meldet die Grundlinienmessung für alle
-vier `KEIN ECHO - wird NICHT ueberwacht`. Egal, das stört jetzt nicht.
+vier `KEIN ECHO`. Egal, das stört jetzt nicht.
 
 Prüfen:
 
@@ -364,8 +361,7 @@ in den Widerstand hinein.
 
 ## Teil 11 – Kameraknoten (7 Kabel)
 
-Geflasht wird `kameraknoten/kameraknoten.ino` (mit `stream.cpp` im selben
-Ordner) – nicht das
+Geflasht wird `kameraknoten/kameraknoten.ino` (eine einzige Datei) – nicht das
 `CameraWebServer`-Beispiel, das spricht nicht mit dem Hauptknoten.
 
 Zum Hochladen sitzt die Kamera auf ihrem USB-Adapter. Für den Betrieb nimmst

@@ -17,7 +17,7 @@
        ---------------   -------------------   ----------------------
        OV2640-Kamera     ESP32 (Dualcore)      Webdashboard im Browser
        Klingelknopf      zwei Webserver        Meldung an den Hauptknoten
-                         WLAN-Stack
+                         WLAN-Stack            Push-Meldung aufs Handy (ntfy)
 
    Bewusste Entwurfsentscheidung: dieser Knoten enthaelt KEINE Alarmlogik.
    Er zeigt an, meldet und gibt Befehle weiter, mehr nicht. Faellt er aus,
@@ -52,16 +52,39 @@
    Boards fuer sich laufen.
 
    ---------------------------------------------------------------------------
+   PUSH-MELDUNGEN UEBER NTFY
+
+   Bei Klingel und Alarm bekommt das Handy eine Meldung mit Foto, faellt der
+   Hauptknoten aus, eine Warnung als Text. Uebertragen wird ueber ntfy, einen
+   freien Benachrichtigungsdienst nach dem Prinzip Veroeffentlichen und
+   Abonnieren (publish/subscribe):
+
+       Kameraknoten  --HTTPS PUT/POST-->  ntfy.sh/<Thema>  -->  ntfy-App
+       (Herausgeber)                      (Vermittler)          (Abonnent)
+
+   Herausgeber und Abonnent kennen sich nicht, sie vereinbaren nur den
+   Namen des Themas. Es braucht kein Konto und keinen Schluessel - der
+   Themenname ist das einzige Geheimnis. Wer ihn kennt, liest mit.
+
+   Auf dem Handy: App "ntfy" installieren, auf "+" tippen, den Wert von
+   NTFY_THEMA eintragen, Server ntfy.sh lassen, abonnieren. Fertig.
+
+   Die Meldungen sind Komfort wie der ganze Knoten. Ohne Internet laufen
+   Anlage und Dashboard unveraendert weiter, nur die Meldungen fehlen.
+
+   ---------------------------------------------------------------------------
    HINWEIS VOR DER ABGABE
-   Im Konfigurationsblock stehen WLAN-Zugangsdaten und das Dashboard-Passwort
-   im Klartext. Vor einer Abgabe oder Veroeffentlichung durch Platzhalter
-   ersetzen.
+   Im Konfigurationsblock stehen WLAN-Zugangsdaten, das Dashboard-Passwort
+   und das ntfy-Thema im Klartext. Vor einer Abgabe oder Veroeffentlichung
+   durch Platzhalter ersetzen.
    =========================================================================== */
 
 #include "esp_camera.h"
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include <ESPmDNS.h>
 
 /* ---------------------------------------------------------------------------
@@ -72,6 +95,14 @@ const char* WLAN_SSID     = "GIG";
 const char* WLAN_PASSWORT = "0w95Y30d";
 const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten
 const char* MDNS_NAME     = "alarmanlage";  // ergibt http://alarmanlage.local
+
+/* Push-Meldungen. Dieses Thema in der ntfy-App abonnieren. Leer lassen ("")
+   schaltet die Meldungen ab. Ein eigenes Thema sollte lang und zufaellig
+   sein, ein Name wie "alarmanlage" waere fuer jeden erratbar.              */
+const char* NTFY_SERVER = "https://ntfy.sh";
+const char* NTFY_THEMA  = "alarmanlage-j9ecsf6suiw7bf99";
+const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine
+                                                    // Klingelmeldung je 15 s
 
 /* Aufloesung beim Start. SVGA (800x600) ist ein brauchbarer Kompromiss aus
    Bildgroesse und Bildrate. Im Dashboard bis UXGA (1600x1200) umschaltbar. */
@@ -160,6 +191,14 @@ volatile uint16_t kameraFehler     = 0;   // Zaehler fehlgeschlagener Aufnahmen
 
 volatile uint8_t       pwFehler    = 0;   // Fehlversuche am Dashboard
 volatile unsigned long pwSperreBis = 0;
+
+/* Push-Meldungen, siehe Abschnitt PUSH-MELDUNGEN.
+   Die Warteschlange (Queue) ist von FreeRTOS selbst threadsicher und darf
+   von verschiedenen Tasks ohne weitere Sperre benutzt werden.
+   letzterPushCode: 0 = noch keine Meldung, 200 = angenommen, sonst Fehler. */
+enum PushArt { PUSH_KLINGEL, PUSH_ALARM, PUSH_VERBINDUNG };
+QueueHandle_t pushWarteschlange = NULL;
+volatile int  letzterPushCode   = 0;
 
 int  ledHelligkeit = 0;        // 0..255, Tastverhaeltnis der Blitz-LED
 bool hatPsram      = false;
@@ -455,7 +494,7 @@ function status(){
     $('fps').textContent = d.fps.toFixed(1) + ' B/s';
     $('technik').textContent =
       d.aufloesung + ' · ' + d.fps.toFixed(1) + ' Bilder/s · ' +
-      Math.round(d.heap/1024) + ' kB RAM · ' + Math.round(d.psram/1024) + ' kB PSRAM · WLAN ' + d.rssi + ' dBm';
+      Math.round(d.heap/1024) + ' kB RAM · ' + Math.round(d.psram/1024) + ' kB PSRAM · WLAN ' + d.rssi + ' dBm · Push ' + d.push;
   }).catch(() => {
     const s = $('status');
     s.textContent = 'Kamera nicht erreichbar'; s.className = 'status';
@@ -503,6 +542,25 @@ static void urlDekodieren(const char *ein, char *aus, size_t max) {
     }
   }
   aus[j] = 0;
+}
+
+/* Das Gegenstueck: kodiert einen Text fuer die URL einer Push-Meldung.
+   Buchstaben, Ziffern und - _ . ~ bleiben stehen, alles andere wird zu
+   %XX. Umlaute bestehen in UTF-8 aus zwei Bytes und werden dadurch zu
+   zwei solchen Gruppen, zum Beispiel das u-Umlaut zu %C3%BC.               */
+static String urlKodiert(const char *text) {
+  String ergebnis;
+  for (const char *p = text; *p; p++) {
+    uint8_t c = (uint8_t)*p;
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      ergebnis += (char)c;
+    } else {
+      char hex[4];
+      snprintf(hex, sizeof(hex), "%%%02X", c);
+      ergebnis += hex;
+    }
+  }
+  return ergebnis;
 }
 
 static esp_err_t textAntwort(httpd_req_t *req, const char *status, const char *text) {
@@ -556,6 +614,169 @@ const char *groesseText(framesize_t v) {
 }
 
 /* ---------------------------------------------------------------------------
+   PUSH-MELDUNGEN
+
+       Anlass                       Inhalt         Dringlichkeit
+       ---------------------------  -------------  -------------
+       Klingelknopf gedrueckt       Text und Foto  hoch (4)
+       Hauptknoten meldet ALARM     Text und Foto  dringend (5)
+       Hauptknoten antwortet nicht  nur Text       hoch (4)
+
+   Eine verschluesselte Verbindung (TLS) aufzubauen und ein Foto
+   hochzuladen dauert ein bis drei Sekunden. In loop() wuerden so lange
+   Klingel, Verbindung zum Hauptknoten und WLAN-Ueberwachung stehen. Gesendet
+   wird deshalb in einem eigenen FreeRTOS-Task. loop() legt nur die Art der
+   Meldung in eine Warteschlange und kehrt sofort zurueck - dasselbe Prinzip
+   wie der Merker freigabeAnfordern, nur dass die Warteschlange mehrere
+   Meldungen puffern kann.
+
+   Der Push-Task laeuft auf Kern 0 mit niedrigster Prioritaet. Kern 1 bleibt
+   damit ganz dem Livebild vorbehalten, und auf Kern 0 haben WLAN-Stack und
+   Dashboard Vorrang. Die Rechenarbeit fuer die Verschluesselung bremst so
+   weder Bild noch Bedienung aus.
+   --------------------------------------------------------------------------- */
+
+const int PUSH_KEIN_WLAN = -100;   // eigener Wert fuer letzterPushCode
+
+bool pushAktiv() { return NTFY_THEMA[0] != '\0'; }
+
+// Aus loop() aufrufen. Ist die Warteschlange voll, wird verworfen statt
+// gewartet - eine verlorene Meldung ist besser als ein stehendes loop().
+void pushAusloesen(PushArt art) {
+  if (!pushWarteschlange) return;
+  uint8_t a = (uint8_t)art;
+  xQueueSend(pushWarteschlange, &a, 0);
+}
+
+// Kurzer Text fuer das Dashboard: Wie ist die letzte Meldung ausgegangen?
+void pushText(char *ziel, size_t laenge) {
+  int code = letzterPushCode;
+  if (!pushAktiv())                   snprintf(ziel, laenge, "aus");
+  else if (code == 0)                 snprintf(ziel, laenge, "bereit");
+  else if (code >= 200 && code < 300) snprintf(ziel, laenge, "ok");
+  else if (code == PUSH_KEIN_WLAN)    snprintf(ziel, laenge, "kein WLAN");
+  else                                snprintf(ziel, laenge, "Fehler %d", code);
+}
+
+/* Sendet eine Meldung an ntfy und liefert den HTTP-Statuscode zurueck.
+   200 heisst angenommen, 429 zu viele Meldungen in kurzer Zeit, negative
+   Werte sind Fehler der Verbindung selbst, etwa kein Internet.
+
+   Titel, Symbol (tags), Dringlichkeit (priority) und Klickziel (click)
+   stehen als Parameter in der URL. Mit Foto wird das JPEG per PUT als
+   Anhang hochgeladen und der Text als Parameter "message" mitgegeben;
+   ohne Foto ist der Text der Inhalt eines POST. Antippen der Meldung
+   oeffnet das Dashboard - das klappt im eigenen WLAN.
+
+   Das Zertifikat von ntfy.sh wird nicht geprueft (setInsecure). Die
+   Verbindung ist trotzdem verschluesselt, aber nicht gegen jemanden
+   geschuetzt, der sich gezielt dazwischenschaltet (Man-in-the-Middle).
+   Fuer ein Funktionsmuster vertretbar; sauber waere, das Wurzelzertifikat
+   mit setCACert() zu hinterlegen.                                          */
+static int ntfySenden(const char *titel, const char *text, const char *tags,
+                      uint8_t prio, const uint8_t *bild, size_t bildLaenge) {
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+  String dashboard = String("http://") + WiFi.localIP().toString();
+  String url = String(NTFY_SERVER) + "/" + NTFY_THEMA +
+               "?title="    + urlKodiert(titel) +
+               "&tags="     + tags +
+               "&priority=" + String(prio) +
+               "&click="    + urlKodiert(dashboard.c_str());
+  if (bild) url += "&filename=bild.jpg&message=" + urlKodiert(text);
+
+  if (!http.begin(client, url)) return -1;
+  http.setTimeout(15000);
+  int code = bild ? http.PUT((uint8_t *)bild, bildLaenge)
+                  : http.POST((uint8_t *)text, strlen(text));
+  http.end();
+  return code;
+}
+
+/* Der Push-Task. Er wartet blockierend auf die Warteschlange und
+   verbraucht dabei keine Rechenzeit, bis eine Meldung anliegt.             */
+static void pushAufgabe(void *parameter) {
+  uint8_t art;
+  for (;;) {
+    if (xQueueReceive(pushWarteschlange, &art, portMAX_DELAY) != pdTRUE) continue;
+
+    if (WiFi.status() != WL_CONNECTED) {
+      letzterPushCode = PUSH_KEIN_WLAN;
+      Serial.println("Push: kein WLAN - Meldung verworfen");
+      continue;
+    }
+
+    const char *titel;
+    const char *text;
+    const char *tags;          // Symbol in der App
+    uint8_t     prio;          // 3 normal, 4 hoch, 5 dringend
+    bool        mitFoto = true;
+    switch (art) {
+      case PUSH_KLINGEL:
+        titel = "Es hat geklingelt";
+        text  = "Jemand steht vor der Tür.";
+        tags  = "bell";            prio = 4;
+        break;
+      case PUSH_ALARM:
+        titel = "ALARM";
+        text  = "Die Alarmanlage hat ausgelöst.";
+        tags  = "rotating_light";  prio = 5;
+        break;
+      default:
+        titel = "Alarmanlage nicht erreichbar";
+        text  = "Der Kameraknoten bekommt keine Meldungen mehr vom Hauptknoten.";
+        tags  = "warning";         prio = 4;
+        mitFoto = false;
+        break;
+    }
+
+    /* Foto kopieren und den Kamerapuffer sofort zurueckgeben. Das Hochladen
+       dauert, und so lange fehlte dem Livebild sonst einer seiner Puffer.
+       Ohne PSRAM hat die Kamera nur einen Puffer im Modus GRAB_WHEN_EMPTY,
+       der womoeglich ein altes Bild enthaelt - dann wird das erste Bild
+       verworfen und ein frisches geholt. Reicht der Speicher fuer die Kopie
+       nicht, geht die Meldung eben ohne Foto raus.                          */
+    uint8_t *bild = NULL;
+    size_t   bildLaenge = 0;
+    if (mitFoto) {
+      camera_fb_t *fb = esp_camera_fb_get();
+      if (fb && !hatPsram) {
+        esp_camera_fb_return(fb);
+        fb = esp_camera_fb_get();
+      }
+      if (fb) {
+        bild = (uint8_t *)(hatPsram ? ps_malloc(fb->len) : malloc(fb->len));
+        if (bild) {
+          memcpy(bild, fb->buf, fb->len);
+          bildLaenge = fb->len;
+        }
+        esp_camera_fb_return(fb);
+      }
+    }
+
+    int code = ntfySenden(titel, text, tags, prio, bild, bildLaenge);
+    free(bild);
+    letzterPushCode = code;
+    if (code >= 200 && code < 300) Serial.printf("Push \"%s\": gesendet\n", titel);
+    else                           Serial.printf("Push \"%s\": FEHLER (%d)\n", titel, code);
+  }
+}
+
+void pushStarten() {
+  if (!pushAktiv()) {
+    Serial.println("Push aus - NTFY_THEMA ist leer");
+    return;
+  }
+  pushWarteschlange = xQueueCreate(5, sizeof(uint8_t));
+  /* 16 kB Stack, weil der TLS-Verbindungsaufbau einige Kilobyte braucht -
+     die ueblichen 4 kB reichen nicht. Prioritaet 1, Kern 0 - siehe oben.   */
+  xTaskCreatePinnedToCore(pushAufgabe, "push", 16384, NULL, 1, NULL, 0);
+  Serial.printf("Push aktiv: ntfy, Thema %s\n", NTFY_THEMA);
+}
+
+/* ---------------------------------------------------------------------------
    HTTP-ENDPUNKTE
 
        Adresse          Methode   Zweck
@@ -582,11 +803,14 @@ static esp_err_t seiteHandler(httpd_req_t *req) {
 
 static esp_err_t statusHandler(httpd_req_t *req) {
   sensor_t *s = esp_camera_sensor_get();
-  char json[256];
+  char json[300];
+  char push[24];
+  pushText(push, sizeof(push));
   bool verbunden = alarmVerbunden();
   snprintf(json, sizeof(json),
            "{\"verbunden\":%s,\"zustand\":%d,\"klingel\":%s,"
-           "\"aufloesung\":\"%s\",\"fps\":%.1f,\"heap\":%u,\"psram\":%u,\"rssi\":%d}",
+           "\"aufloesung\":\"%s\",\"fps\":%.1f,\"heap\":%u,\"psram\":%u,\"rssi\":%d,"
+           "\"push\":\"%s\"}",
            verbunden ? "true" : "false",
            verbunden ? (int)anlagenZustand : -1,
            klingelAktiv ? "true" : "false",
@@ -594,7 +818,8 @@ static esp_err_t statusHandler(httpd_req_t *req) {
            fpsMal10 / 10.0,
            (unsigned)ESP.getFreeHeap(),
            (unsigned)ESP.getFreePsram(),
-           (int)WiFi.RSSI());
+           (int)WiFi.RSSI(),
+           push);
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
@@ -1042,6 +1267,13 @@ void linkZeileAuswerten() {
   if (linkPuffer[0] == 'Z' && linkPuffer[1] == ':') {
     int z = atoi(linkPuffer + 2);
     if (z >= 0 && z <= 2) {
+      /* Flankenerkennung: gemeldet wird nur der Wechsel nach ALARM, nicht
+         jedes Lebenszeichen waehrend des Alarms - sonst kaeme alle zwei
+         Sekunden eine neue Meldung aufs Handy.                             */
+      if (z == 2 && anlagenZustand != 2) {
+        Serial.println("Hauptknoten meldet ALARM");
+        pushAusloesen(PUSH_ALARM);
+      }
       anlagenZustand = (uint8_t)z;
       letzteMeldung  = millis();     // zugleich das Lebenszeichen
     }
@@ -1109,6 +1341,7 @@ void setup() {
   }
 
   serverStarten();
+  pushStarten();
 }
 
 /* ---------------------------------------------------------------------------
@@ -1117,7 +1350,8 @@ void setup() {
    Die eigentliche Arbeit erledigen die beiden Webserver-Tasks im Hintergrund.
    loop() ist nur fuer die Dinge zustaendig, die nicht aus einem Webserver-
    Task heraus passieren sollen: serielle Kommunikation, Klingelknopf,
-   Netzueberwachung und Diagnose.
+   Netzueberwachung und Diagnose. Push-Meldungen stoesst loop() nur an,
+   gesendet werden sie im Push-Task.
    --------------------------------------------------------------------------- */
 
 void loop() {
@@ -1135,8 +1369,10 @@ void loop() {
   /* Klingelknopf, Flankenauswertung mit Entprellung.
      Zwei Sekunden Sperre nach dem Druck verhindern, dass mehrfaches
      Antippen eine Flut von Meldungen erzeugt.                              */
-  static bool          klingelVorher = false;
-  static unsigned long klingelSperre = 0;
+  static bool          klingelVorher      = false;
+  static unsigned long klingelSperre      = 0;
+  static bool          schonGepusht       = false;
+  static unsigned long letzterKlingelPush = 0;
   bool gedrueckt = digitalRead(PIN_KLINGEL) == LOW;
   if (gedrueckt && !klingelVorher && jetzt - klingelSperre > 2000) {
     klingelSperre = jetzt;
@@ -1144,8 +1380,28 @@ void loop() {
     klingelZeit   = jetzt;
     alarmLink.println("KLINGEL");
     Serial.println("Es hat geklingelt");
+
+    /* Aufs Handy hoechstens einmal je PUSH_KLINGEL_PAUSE_MS. Wer ungeduldig
+       mehrmals klingelt, loest am Hauptknoten jedes Mal den Ton aus, aber
+       nicht jedes Mal eine Meldung mit Foto.                               */
+    if (!schonGepusht || jetzt - letzterKlingelPush >= PUSH_KLINGEL_PAUSE_MS) {
+      schonGepusht       = true;
+      letzterKlingelPush = jetzt;
+      pushAusloesen(PUSH_KLINGEL);
+    }
   }
   klingelVorher = gedrueckt;
+
+  /* Abriss der Verbindung zum Hauptknoten einmal melden. warVerbunden
+     verhindert eine Meldung direkt nach dem Start, solange sich der
+     Hauptknoten noch gar nicht gemeldet hat.                               */
+  static bool warVerbunden = false;
+  bool verbundenJetzt = alarmVerbunden();
+  if (warVerbunden && !verbundenJetzt) {
+    Serial.println("Hauptknoten antwortet nicht mehr");
+    pushAusloesen(PUSH_VERBINDUNG);
+  }
+  warVerbunden = verbundenJetzt;
 
   if (klingelAktiv && jetzt - klingelZeit > KLINGEL_ANZEIGE_MS) {
     klingelAktiv = false;

@@ -46,9 +46,9 @@ Freigeschaltet wird auf drei Wegen:
 | **Von innen** | Innenseite | Taster |
 | **Aus der Ferne** | Browser | Web-Dashboard, nachdem jemand geklingelt hat |
 
-Dazu kommen ein **Ding-Dong** beim Klingeln, ein **Live-Bild** im Browser und
-**Push-Meldungen mit Foto** aufs Handy (Telegram), wenn jemand
-klingelt oder der Alarm losgeht.
+Dazu kommen ein **Klingelton** am Buzzer, ein **Live-Bild** im Browser mit
+einstellbarer Kamera und Blitz-LED sowie **Push-Meldungen mit Foto** aufs Handy
+(App **ntfy**), wenn jemand klingelt oder der Alarm losgeht.
 
 > **Wichtigste Design-Entscheidung:** Die komplette Alarmlogik läuft auf dem
 > Hauptknoten. Fällt WLAN, Router oder die Kamera aus, überwacht und
@@ -174,14 +174,14 @@ flowchart LR
         direction TB
         CAM["Kamera"]
         KL["Klingelknopf"]
-        WEB["Webserver<br/>Dashboard"]
+        WEB["2 Webserver<br/>Dashboard + Livebild"]
         CAM --> WEB
         KL --> WEB
     end
 
     HK <-->|"Serielle Verbindung<br/>TX / RX / GND"| KK
     WEB <-->|WLAN| BROWSER["💻 Browser"]
-    WEB -->|Internet| PUSH["📱 Push<br/>Telegram"]
+    WEB -->|Internet| PUSH["📱 Push<br/>ntfy"]
 ```
 
 | Knoten | Aufgabe |
@@ -201,13 +201,13 @@ PCF8574-Expandern hängt es stattdessen am I²C-Bus und braucht nur 2 Leitungen.
 stateDiagram-v2
     [*] --> SCHARF: Start + Grundlinie messen
 
-    SCHARF --> ALARM: Sensor löst aus<br/>oder 3 s kein Echo
-    ALARM --> SCHARF: nach 15 s<br/>oder Freigabe (= Alarm aus)
+    SCHARF --> ALARM: Sensor löst aus
+    ALARM --> SCHARF: nach 15 s
+    ALARM --> FREI: Freigabe
 
     SCHARF --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
 
-    FREI --> FREI: erneute Freigabe<br/>(Zeit beginnt von vorn)
-    FREI --> SCHARF: ≥ 5 s und Durchgang 2 s frei<br/>oder spätestens nach 20 s
+    FREI --> SCHARF: Durchgang benutzt und 2 s frei<br/>oder 20 s ungenutzt
 
     note right of SCHARF
         5× falsche PIN sperrt nur das
@@ -218,25 +218,24 @@ stateDiagram-v2
 
 | Situation | Was passiert |
 |---|---|
-| Anlage scharf, jemand geht durch | 🔊 Alarm-Piepen, 15 s lang |
+| Anlage scharf, jemand geht durch | 🔊 Alarm, schnelles Piepen, 15 s lang |
 | Richtige PIN | ✅ Bestätigungston, Anlage geht auf **FREI** |
-| Freigabe während ALARM | nur **Alarm aus**, Anlage bleibt scharf – die nächste Freigabe gibt frei |
-| Zustand FREI | leises Ticken, einmal pro Sekunde |
-| Erste 5 s nach Freigabe | kein Alarm, egal was die Sensoren sehen |
-| Nach 5 s | schärft, sobald der Durchgang 2 s am Stück frei ist |
-| Nach 20 s | schärft **auf jeden Fall** |
+| Freigabe während ALARM | Alarm aus, die Anlage geht direkt auf **FREI** |
+| Zustand FREI | langsames Piepen – erinnert daran, dass gerade nicht überwacht wird |
+| Jemand geht durch | sobald der Durchgang danach 2 s frei ist, wieder **SCHARF** |
+| Niemand geht durch | nach 20 s wieder **SCHARF** |
 | 5× falsche PIN | Tastenfeld 60 s gesperrt |
 | 5× falsches Dashboard-Passwort | Freischalten im Dashboard 60 s gesperrt |
-| Sensor 3 s ohne Echo (abgedeckt, Kabel ab) | 🔊 Alarm, einmal pro Störung |
-| Klingelknopf | 🔔 Ding-Dong, Meldung im Dashboard, Push mit Foto |
+| Klingelknopf | 🔔 dreifacher Ton am Buzzer, Hinweis im Dashboard, Push mit Foto |
 | Alarm | zusätzlich Push mit Foto |
+| Hauptknoten antwortet nicht mehr | Dashboard zeigt „Anlage nicht verbunden“, Push-Warnung |
 
 ### So misst die Anlage
 
-- Alle vier Sensoren teilen sich **einen** Trigger-Pin. Alle 60 ms werden sie gemeinsam ausgelöst, und alle vier Echos werden **gleichzeitig** ausgemessen.
-- Beim Start wird eine **Grundlinie** (leere Türöffnung) gemessen – Durchgang dabei freihalten. Ein Sensor, der dabei kein Echo liefert, wird nicht überwacht; das steht im Monitor.
-- Alarm gibt es erst, wenn ein Sensor **zweimal hintereinander** einen um mehr als 15 cm kürzeren Abstand misst. Einzelne Ausreißer lösen nichts aus. Dafür reicht gut 0,1 s in der Messlinie – auch zügiges Durchgehen wird erkannt.
-- Liefert ein Sensor im Zustand SCHARF **3 s lang kein Echo**, gibt es ebenfalls Alarm. So fällt auf, wenn jemand einen Sensor zuhält oder absteckt.
+- Alle vier Sensoren teilen sich **einen** Trigger-Pin. Gemessen wird **reihum**: alle 50 ms ein Sensor, jeder einzelne also alle 200 ms. So stört kein Sensor das Echo eines anderen.
+- Beim Start wird eine **Grundlinie** (leere Türöffnung) gemessen – Durchgang dabei freihalten. Erkannt wird später nicht ein fester Abstand, sondern die Abweichung von der Grundlinie.
+- **Plausibilisierung:** Ein Sensor wechselt erst dann auf „belegt“ (oder zurück), wenn **zwei Messungen hintereinander** übereinstimmen. Ein einzelnes Streuecho löst nichts aus; Alarm kommt spätestens 0,4 s nach dem Betreten der Messlinie.
+- Auf ein Echo wird höchstens 12 ms gewartet – das reicht für 2 m und hält den Programmablauf flüssig.
 
 ---
 
@@ -258,7 +257,6 @@ stateDiagram-v2
 | `D6` | 12 | ECHO Sensor 2 (über Spannungsteiler) |
 | `D7` | 13 | ECHO Sensor 3 (über Spannungsteiler) |
 | `D0` | 16 | ECHO Sensor 4 (über Spannungsteiler) |
-| `RX` | 3 | Buzzer `S` |
 | `D4` | 2 | TX → ESP32-CAM GPIO13 |
 | `D3` | 0 | RX ← ESP32-CAM GPIO14 |
 | `3V3` | – | PCF8574 ×2, Buzzer `+` |
@@ -269,7 +267,7 @@ stateDiagram-v2
 | Expander | Adresse | Aufgabe |
 |:---:|:---:|---|
 | #1 | `0x20` | 4×4-Tastenfeld (P0–P3 Zeilen, P4–P7 Spalten) |
-| #2 | `0x21` | Innentaster an P1 (P0 frei lassen – Prüfbit) |
+| #2 | `0x21` | Buzzer `S` an P0 (LOW = Ton an), Innentaster an P1 |
 
 > Je nach Modul-Bauform sind es `0x27` / `0x26`. Maßgeblich ist die Ausgabe
 > beim Start unter „Gefundene I2C-Geräte".
@@ -303,7 +301,6 @@ Buchsen `5V` und `GND` per Kabel an `5V` der Kamera bzw. an die GND-Schiene.
 > ⚠️ **Wichtig**
 > - **Alle GND miteinander verbinden**, auch die der beiden Boards.
 > - **PCF8574 an 3,3 V, nicht an 5 V!** Sonst liegen 5 V auf dem I²C-Bus und der ESP stirbt.
-> - Vor jedem Upload auf den ESP8266 das Buzzer-Kabel von `RX` abziehen.
 > - An der ESP32-CAM **nur den GND neben 5V** benutzen. Der GND zwischen `IO0` und `VCC` ist bei manchen Boards kein Masse-Pin – dann startet die Kamera nicht. `IO12` frei lassen.
 > - `D3` und `D4` sind Boot-Pins und müssen beim Start HIGH sein. Ein stromloser ESP32-CAM kann sie nach unten ziehen – beide Boards aus derselben Quelle versorgen.
 > - Vor jeder Änderung an der Verkabelung **USB abziehen**.
@@ -319,7 +316,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 |---|:---:|---|
 | ESP8266MOD (NodeMCU) | 1 | Hauptknoten |
 | ESP32-CAM (AI-Thinker) mit USB-Adapter (ESP32-CAM-MB) | 1 | Kameraknoten |
-| PCF8574-Portexpander | 2 | Tastenfeld und Innentaster |
+| PCF8574-Portexpander | 2 | Tastenfeld; Buzzer und Innentaster |
 | HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
 | 4×4-Matrix-Tastenfeld | 1 | PIN-Eingabe |
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
@@ -345,11 +342,11 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 | Knoten | Sketch | Board in der IDE |
 |---|---|---|
 | Hauptknoten | [`neu/alarmanlage_hauptknoten`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
-| Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)** |
+| Kameraknoten | [`neu/kameraknoten`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM, Partition **Huge APP (3MB No OTA/1MB SPIFFS)**, PSRAM **Enabled** |
 
-5. Im Kameraknoten in **`zugangsdaten.h`** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `TELEGRAM_TOKEN` und `TELEGRAM_CHAT` prüfen. `FESTE_IP` steht in `kameraknoten.ino`. `stream.cpp` und `zugangsdaten.h` müssen im selben Ordner wie `kameraknoten.ino` liegen.
+5. Im Kameraknoten oben im **Konfigurationsblock** `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW` (lang, nicht `geheim`) und für Push `NTFY_THEMA` prüfen. Der Kameraknoten ist eine einzige Datei – keine weiteren Dateien im Ordner.
 6. **Wichtigster Test:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
-7. Zügig durch die Tür gehen → Alarm. Einen Sensor mit einem Tuch abdecken → nach etwa 3 s Alarm.
+7. Zügig durch die Tür gehen → Alarm. `1234#` am Tastenfeld → FREI, durchgehen → 2 s danach wieder SCHARF.
 
 Details, Fehlersuche und Stromversorgung: [`neu/projektdokumentation.md`](neu/projektdokumentation.md).
 
@@ -362,98 +359,96 @@ Erreichbar unter der IP, die der Kameraknoten beim Start ausgibt, oder unter
 
 | Bereich | Was er zeigt |
 |---|---|
-| **Kamerabild** | aus, bis es **klingelt oder Alarm** ist – dann geht es von selbst an und danach wieder aus; „Jetzt ansehen“ schaltet es von Hand an. Umschalter **Live** (MJPEG-Stream von Port 81) / **Einzelbilder**, der Browser merkt sich die Wahl. Auflösung, Kompression und 180°-Drehung unter „Kamera“ |
-| **Zustand** | Scharf, Freigegeben, ALARM – oder **„Keine Verbindung zur Anlage“**, wenn der Hauptknoten 6 s schweigt |
-| **Freischalten** | mit Passwort; während eines Alarms heißt der Knopf **„Alarm ausschalten“** |
-| **Ereignisse** | die letzten 10 mit Uhrzeit: Klingel, Alarm, Freigaben, falsche Passwörter, Verbindung, Neustart nach Absturz oder Unterspannung |
-| **Anlage einstellen** | mit Passwort: Freigabe-Mindest- und -Höchstdauer, Alarmdauer, **PIN am Tastenfeld** ändern, **Test-Push** senden |
+| **Zustand** | Scharf, Freigegeben, ALARM – oder **„Anlage nicht verbunden“**, wenn der Hauptknoten 8 s schweigt, und „Kamera nicht erreichbar“, wenn das Dashboard selbst nicht antwortet |
+| **Kamerabild** | Livebild (MJPEG-Stream von Port 81), solange die Seite offen und sichtbar ist; oben rechts die Bilder pro Sekunde |
+| **Tür freischalten** | mit Passwort; darüber der Hinweis **„Es hat geklingelt“** (60 s lang) |
+| **Bild** | Auflösung (bis 1600 × 1200 mit PSRAM), Qualität, **Schnappschuss speichern**, **Standardwerte** |
+| **Einstellungen** | Helligkeit, Kontrast, Sättigung, Effekte, Weißabgleich, Belichtung, Verstärkung, Pixelkorrektur, Spiegeln, Auf den Kopf, Testbild, **Licht** (Blitz-LED) |
+| **Technik** | Auflösung, Bilder/s, freier RAM und PSRAM, WLAN-Stärke, Ergebnis der letzten Push-Meldung |
 
-PIN und Zeiten speichert der Hauptknoten im Flash; die Werte im Sketch sind
-nur Startwerte. **PIN vergessen?** Innentaster gedrückt halten und den
-Hauptknoten einschalten – dann gelten wieder die Startwerte.
+PIN und Zeiten stehen fest im Sketch des Hauptknotens, im Dashboard lassen
+sie sich nicht ändern. Die Kamera-Einstellungen gelten sofort, aber nur bis zum
+nächsten Neustart – danach startet die Kamera wieder mit 800 × 600 und
+Qualität 12.
 
-- **Flüssigeres Bild:** kleinere Auflösung oder mehr Kompression. 640 × 480 ist der Standard, 320 × 240 (die kleinste) läuft sehr flüssig. Der Stream ist auf 20 Bilder/s begrenzt. Ruckelt „Live“ trotzdem, auf **Einzelbilder** umschalten – bei schwachem WLAN oft flüssiger.
-- **Stream hängt?** Die Seite merkt, wenn 5 s kein neues Bild kommt, und verbindet sich neu – oben links steht kurz „Verbinde neu …“. Liefert die Kamera selbst keine Bilder mehr, startet der Kameraknoten neu.
-- **WLAN:** Oben rechts im Bild steht die Signalstärke. Reißt die Verbindung ab, steht der Grund unter „Ereignisse“ (z. B. `WLAN weg: Signal verloren (200)`), und der Kameraknoten verbindet sich selbst neu. Beim Handy-Hotspot 2,4 GHz einstellen – Details in der [Projektdokumentation](neu/projektdokumentation.md#wlan-und-handy-hotspot).
-- **Nach einem Absturz** startet die Kamera mit 640 × 480 und Standard-Kompression; unter „Ereignisse“ steht dann z. B. `Neustart (Unterspannung), Kamera auf Standard` oder `Neustart (Kamera hing), …`.
-- Streamen kann nur **ein** Browser gleichzeitig; ein zweiter bekommt nach etwa 12 s automatisch Einzelbilder und wechselt zurück auf „Live“, sobald der Stream frei ist. Steht dauernd „Einzelbilder“, hat oft ein anderes Gerät oder ein zweiter Tab das Dashboard offen.
-- Das Passwort geht per POST und landet nicht in Adresszeile oder Verlauf. Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
+- **Flüssigeres Bild:** kleinere Auflösung oder eine höhere Zahl bei „Qualität“ (= stärkere Kompression). Je höher die Auflösung, desto weniger Bilder pro Sekunde – oben rechts im Bild steht, was gerade ankommt.
+- **Stream reißt ab?** Die Seite verbindet sich nach 2,5 s selbst neu. Ist der Tab verdeckt, endet der Stream und startet wieder, sobald man hinschaut. Liefert die Kamera dauerhaft keine Bilder mehr, startet der Kameraknoten neu.
+- **WLAN:** Der Kameraknoten verbindet sich selbst neu. Ist das WLAN 45 s lang weg, startet er neu. Nur 2,4-GHz-Netze, beim Handy-Hotspot also 2,4 GHz einstellen.
+- Streamen kann nur **ein** Browser gleichzeitig – der Stream-Server hat einen einzigen Task. Ein zweiter wartet, bis der erste die Seite schließt oder in den Hintergrund legt.
+- Nach **5 falschen Passwörtern** ist das Freischalten 60 s gesperrt – wie am Tastenfeld.
 
 | Adresse | Zweck |
 |---|---|
 | `/` | Bedienseite |
-| `:81/stream` | Live-Bild (MJPEG) |
-| `/capture` | einzelnes JPEG |
-| `/status` | Zustand, Verbindung, Klingel und Ereignisse als JSON |
-| `/freigeben` | Freigabe bzw. Alarm aus (POST, Feld `pw`) |
-| `/kamera` | Kamera-Einstellungen lesen (GET) oder ändern (POST) |
-| `/einstellungen` | geltende Zeiten und ob Telegram eingerichtet ist (GET) |
-| `/zeiten`, `/pin`, `/pushtest` | Zeiten ändern, PIN ändern, Test-Push (POST, mit `pw`) |
+| `:81/stream` | Livebild (MJPEG) |
+| `/capture` | einzelnes JPEG (Schnappschuss) |
+| `/status` | Zustand, Verbindung, Klingel, Technik und Push als JSON |
+| `/einstellungen` | alle Kamerawerte und die möglichen Auflösungen als JSON |
+| `/control?var=…&val=…` | eine Kamera-Einstellung setzen |
+| `/standard` | Kamera auf Standardwerte |
+| `/freigeben?pw=…` | Tür freischalten |
 
 ### 📱 Push-Meldungen
 
-Bei Klingel und Alarm schickt ein eigener **Telegram-Bot** eine Meldung
-**mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
-antwortet. Jede Meldung enthält den Link zum Dashboard (geht im eigenen WLAN).
+Bei Klingel und Alarm schickt der Kameraknoten über **ntfy** (`ntfy.sh`) eine
+Meldung **mit Foto**, außerdem eine Warnung, wenn der Hauptknoten nicht mehr
+antwortet. Antippen der Meldung öffnet das Dashboard (geht im eigenen WLAN).
+Kein Konto und kein Token nötig.
 
 | Schritt | Was |
 |---|---|
-| 1 | In Telegram `@BotFather` öffnen, `/newbot` – am Ende kommt der **Token** → `TELEGRAM_TOKEN` |
-| 2 | Den neuen Bot öffnen und **Starten** drücken (oder eine Gruppe mit allen und dem Bot anlegen und dort `/start` schreiben) |
-| 3 | Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen – die Zahl bei `"chat":{"id":…}` ist die **Chat-ID** → `TELEGRAM_CHAT` |
+| 1 | App **ntfy** aufs Handy laden (Android/iPhone, kostenlos) |
+| 2 | In der App **+** tippen und das Thema aus `NTFY_THEMA` (oben in `kameraknoten.ino`) abonnieren – mehrere Personen abonnieren dasselbe Thema |
+| 3 | Eigenes Thema? Langen, zufälligen Namen bei `NTFY_THEMA` eintragen – **wer den Namen kennt, liest mit** |
 
-Ob es klappt, zeigt der Knopf **Test-Push senden** unter „Anlage einstellen“ –
-das Ergebnis steht danach unter „Ereignisse“.
+Zum Prüfen einmal klingeln. Wie die letzte Meldung ausgegangen ist, steht im
+Dashboard unter „Technik“ (`Push ok`, `Push Fehler …`) und im seriellen
+Monitor. Höchstens eine Klingel-Meldung alle 15 s.
 
 E-Mail ist absichtlich nicht dabei: braucht ein Mailkonto mit App-Passwort,
 kommt oft verzögert an. Schritt für Schritt steht alles in der
 [Projektdokumentation, Abschnitt 7](neu/projektdokumentation.md#7-dashboard-und-push-meldungen).
 
-> ⚠️ Die echten Zugangsdaten (WLAN, Telegram-Token) stehen in `zugangsdaten.h`
-> und liegen mit im Repo – das geht nur, solange es **privat** bleibt. Vor
-> einem Veröffentlichen die Datei entfernen und die Passwörter ändern.
+> ⚠️ Die echten Zugangsdaten (WLAN, Dashboard-Passwort, ntfy-Thema) stehen im
+> Konfigurationsblock von `kameraknoten.ino` und liegen mit im Repo – das geht
+> nur, solange es **privat** bleibt. Vor einem Veröffentlichen durch
+> Platzhalter ersetzen und die Passwörter ändern.
 
 ---
 
 ## ⚙️ Einstellungen
 
-Die wichtigsten Werte im Sketch des Hauptknotens. Die ersten vier sind
-Startwerte und lassen sich im Dashboard ändern:
+Hauptknoten, oben im Sketch (Konfigurationsblock):
 
 | Einstellung | Standard | Bedeutung |
 |---|:---:|---|
-| `PIN_START` | `1234` | Start-PIN |
-| `FREIGABE_S` | 5 s | Start-Mindestdauer der Freigabe |
-| `FREIGABE_MAX_S` | 20 s | Start-Höchstdauer der Freigabe |
-| `ALARM_S` | 15 s | Start-Alarmdauer |
-| `SCHWELLE_CM` | 15 | wie stark der Abstand fallen muss |
-| `TREFFER_NOETIG` | 2 | Messungen in Folge bis zum Alarm |
-| `FREI_RUHE_MS` | 2 s | Durchgang so lange frei, bis wieder scharf |
-| `STOERUNG_MS` | 3 s | so lange ohne Echo, bis es Alarm gibt |
+| `PIN_CODE` | `1234` | PIN am Tastenfeld |
+| `SCHWELLE_CM` | 15 | so viel näher als die Grundlinie gilt als belegt |
+| `FREIGABE_MS` | 20 s | so lange gilt eine ungenutzte Freigabe |
+| `DURCHGANG_ENDE_MS` | 2 s | so lange frei nach dem Durchgehen, dann wieder scharf |
+| `ALARM_MS` | 15 s | Alarmdauer |
+| `EINGABE_TIMEOUT_MS` | 5 s | angefangene PIN verfällt |
 | `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
 | `SPERRE_MS` | 60 s | Sperrdauer |
-| `KLINGEL_DING_HZ` / `KLINGEL_DONG_HZ` | 659 / 523 Hz | Tonhöhen des Ding-Dong; 0 = ohne Tonhöhe |
-| `FREI_TICK_MS` / `FREI_TICK_PAUSE_MS` | 30 ms / 1 s | Freizeichen; `FREI_TICK_MS = 0` = aus |
-| `BUZZER_LEISE_PWM` | 80 | Lautstärke des Ticks (1–1023) |
-| `PASSIV_HZ` | 0 | bei passivem Buzzer die Tonhöhe, z. B. 2000 |
+| `BESTAETIGUNGEN` | 2 | übereinstimmende Messungen in Folge, bis ein Sensor umschaltet; 1 = aus |
+| `MESS_INTERVALL_MS` | 50 ms | Abstand zwischen zwei Messungen (reihum) |
+| `ECHO_TIMEOUT_US` | 12 ms | so lange wird auf ein Echo gewartet (≈ 2 m) |
+| `ADR_KEYPAD` / `ADR_IO` | `0x20` / `0x21` | I²C-Adressen der Expander |
 
-Kameraknoten, in `zugangsdaten.h`:
+Kameraknoten, oben in `kameraknoten.ino`:
 
 | Einstellung | Standard | Bedeutung |
 |---|:---:|---|
-| `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten |
+| `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten (nur 2,4 GHz) |
 | `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – unbedingt ändern |
-| `TELEGRAM_TOKEN` / `TELEGRAM_CHAT` | leer = aus | Push über Telegram |
-
-Kameraknoten, in `kameraknoten.ino`:
-
-| Einstellung | Standard | Bedeutung |
-|---|:---:|---|
-| `PW_MAX_FEHLVERSUCHE` | 5 | falsche Passwörter bis zur Sperre |
-| `PW_SPERRE_MS` | 60 s | Sperrdauer im Dashboard |
-| `FESTE_IP` | `192.168.178.250` | feste Adresse fürs Dashboard; passt sie nicht oder ist sie belegt, bleibt es bei der automatischen |
-| `WLAN_SENDELEISTUNG` | 13 dBm | weniger = kleinere Stromspitzen, weniger `Neustart (Unterspannung)`, aber weniger Reichweite (ab Werk 19,5 dBm) |
+| `MDNS_NAME` | `alarmanlage` | Name im Netz → `http://alarmanlage.local` |
+| `NTFY_THEMA` | `alarmanlage-…` | Thema für Push über ntfy; leer = aus |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | höchstens eine Klingel-Meldung pro … |
+| `START_GROESSE` | 800 × 600 | Auflösung beim Start |
+| `START_QUALITAET` | 12 | JPEG-Qualität beim Start (10 = sehr gut … 63 = grob) |
+| `XCLK_HZ` | 20 MHz | Kameratakt; bei Bildstreifen oder Aussetzern 16 MHz |
+| `KLINGEL_ANZEIGE_MS` | 60 s | so lange steht „Es hat geklingelt“ im Dashboard |
+| `WLAN_NEUSTART_MS` | 45 s | so lange ohne WLAN, dann Neustart |
 
 ---
 
@@ -462,12 +457,14 @@ Kameraknoten, in `kameraknoten.ino`:
 Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage.
 
 - Das Dashboard läuft über **HTTP**. **Nicht per Portweiterleitung ins Internet freigeben** – für Zugriff von unterwegs WireGuard oder Tailscale nutzen.
-- Start-PIN und Dashboard-Passwort stehen im Klartext im Code bzw. in `zugangsdaten.h`.
-- Das Kamerabild sieht jeder im WLAN ohne Passwort; geschützt ist nur das Freischalten.
+- PIN, WLAN-Passwort, Dashboard-Passwort und ntfy-Thema stehen im Klartext im Code.
+- Das Dashboard-Passwort steht beim Freischalten in der Adresse (`/freigeben?pw=…`) und damit im Browserverlauf.
+- Das Kamerabild sieht jeder im WLAN ohne Passwort, und die Kamera-Einstellungen kann jeder im WLAN ändern; geschützt ist nur das Freischalten.
+- Eine Sabotage (Sensor abgedeckt oder abgesteckt) erkennt die Anlage nicht.
 - Der Buzzer ist ein Signalgeber, keine Sirene.
 - Bei Stromausfall ist die Anlage aus.
 - Ultraschall reagiert auf Temperatur; die Grundlinie kann driften.
-- Nichts wird dauerhaft gespeichert: Die Ereignisliste hält die letzten 10 bis zum Neustart, Fotos gibt es nur in den Push-Meldungen.
+- Nichts wird dauerhaft gespeichert, Fotos gibt es nur in den Push-Meldungen.
 - Push-Meldungen prüfen das Server-Zertifikat nicht (`setInsecure()`) – verschlüsselt, aber nicht gegen gezieltes Dazwischenschalten geschützt.
 
 Ideen für Ausbaustufen (Sabotageschutz, Sirene per Relais, Status-LED,
@@ -488,7 +485,7 @@ Alarmanlage/
 │   └── modelle_erzeugen.py      Generator für Modelle und Bilder
 ├── neu/                         ✅ aktueller Stand
 │   ├── alarmanlage_hauptknoten/ Sketch ESP8266
-│   ├── kameraknoten/            Sketch ESP32-CAM (mit stream.cpp und zugangsdaten.h)
+│   ├── kameraknoten/            Sketch ESP32-CAM (eine Datei)
 │   ├── anleitung.md             Kurzfassung Verkabelung
 │   ├── steckanleitung.md        Kabel für Kabel
 │   └── projektdokumentation.md  ausführliche Doku
