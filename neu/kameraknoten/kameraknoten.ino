@@ -147,21 +147,15 @@ const unsigned long PW_SPERRE_MS        = 60000;  // Sperre nach zu vielen Fehlv
 const bool      FESTE_IP_NUTZEN = true;
 const IPAddress FESTE_IP(192, 168, 178, 250);
 
-/* WLAN-Sendeleistung. Ab Werk sendet der ESP32 mit WIFI_POWER_19_5dBm.
+/* WLAN-Sendeleistung. Weniger Leistung = kleinere Stromspitzen beim Senden
+   und damit weniger Neustarts durch Unterspannung (Brownout) - aber auch
+   weniger Reichweite. Ab Werk sendet der ESP32 mit WIFI_POWER_19_5dBm.
    Weitere Stufen: WIFI_POWER_17dBm, _15dBm, _13dBm, _11dBm, _8_5dBm.
+   Zeigt das Dashboard "WLAN schwach", eine Stufe hoeher; kommt weiter
+   "Unterspannung", eine Stufe niedriger.
    Zur Einordnung: dBm ist eine logarithmische Leistungsangabe bezogen auf
-   1 mW. 19,5 dBm sind rund 90 mW, 13 dBm nur 20 mW - ein Viertel davon.
-
-   Das Livebild ist fast reiner Sendebetrieb: Die Kamera schickt, der
-   Browser empfaengt. Mit weniger Sendeleistung kommt beim Router ein
-   schwaecheres Signal an, er handelt eine niedrigere Datenrate aus, und
-   Pakete muessen oefter wiederholt werden - das Bild ruckelt oder laedt
-   gar nicht. Deshalb steht hier wieder die volle Leistung.
-   Kehrseite: hoehere Stromspitzen beim Senden. Steht unter "Ereignisse"
-   "Neustart (Unterspannung)", zuerst die Stromversorgung verbessern
-   (Netzteil, kurzes Kabel, Elko - siehe Projektdokumentation, Abschnitt 4)
-   und erst dann hier eine Stufe niedriger gehen.                           */
-const wifi_power_t WLAN_SENDELEISTUNG = WIFI_POWER_19_5dBm;
+   1 mW. 13 dBm sind 20 mW, 19,5 dBm rund 90 mW.                           */
+const wifi_power_t WLAN_SENDELEISTUNG = WIFI_POWER_13dBm;
 
 /* Push-Meldungen. Das Thema (NTFY_THEMA) steht in zugangsdaten.h, leer =
    keine Meldungen.                                                         */
@@ -236,9 +230,7 @@ const uint8_t BLITZ_KANAL = 7;
 
 // in stream.cpp
 void streamStarten();
-extern volatile uint16_t streamBilderMal10;   // gemessene Bildrate in Zehntelbildern je Sekunde
-extern volatile uint32_t streamKennung;       // Kennung des laufenden Streams, 0 = keiner
-extern volatile uint32_t streamLetztesBild;   // millis() beim letzten gesendeten Bild
+extern volatile uint16_t streamBilderMal10;
 
 /* ---------------------------------------------------------------------------
    GLOBALE DATEN
@@ -480,17 +472,26 @@ void kameraUeberwachen() {
 /* Blitz-LED ueber Pulsweitenmodulation. Die Helligkeit ergibt sich aus dem
    Tastverhaeltnis: Bei 5 kHz und 8 Bit Aufloesung sind 256 Stufen
    einstellbar, fuer das Auge flimmerfrei. Ab Boardpaket 3.0 werden PWM-
-   Kanaele ueber den Pin angesprochen, davor ueber die Kanalnummer.        */
-void lichtStarten() {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttachChannel(PIN_BLITZ, 5000, 8, BLITZ_KANAL);
-#else
-  ledcSetup(BLITZ_KANAL, 5000, 8);
-  ledcAttachPin(PIN_BLITZ, BLITZ_KANAL);
-#endif
-}
+   Kanaele ueber den Pin angesprochen, davor ueber die Kanalnummer.
+
+   Die PWM wird erst eingerichtet, wenn das Licht zum ersten Mal angeht.
+   Grund: Dieselbe LEDC-Einheit erzeugt auch den Kameratakt XCLK. Solange
+   das Licht aus bleibt, wird an ihr nichts veraendert, und die Kamera laeuft
+   genau so wie ohne Lichtfunktion (Prinzip: eine neue Funktion darf eine
+   bestehende nicht beeinflussen, solange sie nicht benutzt wird).         */
+bool lichtBereit = false;
 
 void lichtSetzen() {
+  if (licht == 0 && !lichtBereit) return;   // noch nie eingeschaltet: GPIO4 bleibt unberuehrt
+  if (!lichtBereit) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    ledcAttachChannel(PIN_BLITZ, 5000, 8, BLITZ_KANAL);
+#else
+    ledcSetup(BLITZ_KANAL, 5000, 8);
+    ledcAttachPin(PIN_BLITZ, BLITZ_KANAL);
+#endif
+    lichtBereit = true;
+  }
   uint32_t tastgrad = (uint32_t)licht * 255 / 100;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(PIN_BLITZ, tastgrad);
@@ -519,11 +520,17 @@ void kameraEinstellen() {
   s->set_quality(s, qualitaet);
   s->set_vflip(s, gedreht ? 1 : 0);      // 180 Grad = senkrecht und waagerecht spiegeln
   s->set_hmirror(s, gedreht ? 1 : 0);
-  s->set_brightness(s, helligkeit);
-  s->set_contrast(s, kontrast);
-  s->set_saturation(s, saettigung);
-  s->set_ae_level(s, belichtung);        // wirkt bei automatischer Belichtung als Korrektur
-  s->set_wb_mode(s, lichtsituation);     // 0 = automatischer Weissabgleich
+
+  /* Bildwerte nur schreiben, wenn sie sich vom aktuellen Stand des Sensors
+     unterscheiden. Jeder Wert sind mehrere Registerzugriffe ueber den
+     SCCB-Bus in die Bildverarbeitung (DSP) des Sensors. Bei den
+     Standardwerten (alle 0) bleibt der Sensor so, wie ihn der Kameratreiber
+     beim Start einrichtet - genau wie vor Einfuehrung dieser Regler.        */
+  if (s->status.brightness != helligkeit)     s->set_brightness(s, helligkeit);
+  if (s->status.contrast   != kontrast)       s->set_contrast(s, kontrast);
+  if (s->status.saturation != saettigung)     s->set_saturation(s, saettigung);
+  if (s->status.ae_level   != belichtung)     s->set_ae_level(s, belichtung);       // Korrektur der automatischen Belichtung
+  if (s->status.wb_mode    != lichtsituation) s->set_wb_mode(s, lichtsituation);   // 0 = automatischer Weissabgleich
   xSemaphoreGive(kameraSperre);
 
   lichtSetzen();
@@ -1295,79 +1302,78 @@ const $=id=>document.getElementById(id);
 // "Bild an") bleibt es an, bis man es ausschaltet.
 //
 // Zwei Arten, umschaltbar und im Browser gemerkt:
-//  - Live: Das <img>-Element zeigt den MJPEG-Stream von Port 81 direkt an.
-//    Zerlegen und Dekodieren erledigt der Browser selbst - das ist am
-//    schnellsten und kommt auch mit grossen, langsam eintreffenden Bildern
-//    zurecht. Jeder Stream traegt eine Kennung (?t=...). Der Kameraknoten
-//    meldet unter /status, welcher Stream gerade laeuft und wie alt dessen
-//    letztes Bild ist. Damit erkennt die Seite:
-//      * unser Stream haengt (8 s kein Bild)       -> neu verbinden
-//      * unser Stream ist beendet                   -> neu verbinden
-//      * ein anderer Browser streamt schon (8 s)    -> Einzelbilder, alle
-//        20 s ein neuer Versuch mit dem Stream
-//  - Einzelbilder: das naechste Bild, sobald das vorige da ist.
-// Ist der Tab verdeckt (anderes Fenster, Handy gesperrt), endet der Stream:
-// Das spart Funkbandbreite und gibt ihn fuer andere Browser frei.
+//  - Live: Die Seite liest den MJPEG-Stream auf Port 81 selbst. Reisst er ab
+//    oder kommt 5 s lang kein neues Bild, verbindet sie sich neu. Bringen
+//    zwei Versuche in Folge kein Bild - etwa weil schon ein anderer Browser
+//    streamt -, holt sie Einzelbilder und probiert alle 20 s den Stream.
+//  - Einzelbilder: das naechste Bild, sobald das vorige da ist. Bei
+//    schwachem WLAN oft fluessiger als der Stream.
 const bild=$('bild'),modus=$('modus');
-const streamUrl='http://'+location.hostname+':81/stream';
-let art='live',an=false,vonSelbst=false,einzeln=false;
-let meinStream=0,liveSeit=0,einzelnSeit=0,pause=null;   // pause: Bild war an, als der Tab verdeckt wurde
+let art='live',an=false,vonSelbst=false,lauf=0;   // lauf zaehlt jedes An/Aus - alte Schleifen hoeren dann auf
+let abbruch=null,lebenszeichen=0,bilder=0,einzeln=false;
 try{art=localStorage.getItem('bildart')||'live';}catch(e){}
-
-function liveStarten(){
+function zeigeBild(daten){
+  const alt=bild.src;
   einzeln=false;
-  meinStream=Math.floor(Math.random()*999999999)+1;   // Kennung dieses Streams
-  liveSeit=Date.now();
-  modus.textContent='Verbinde ...';
-  bild.src=streamUrl+'?t='+meinStream;
+  bild.src=URL.createObjectURL(new Blob([daten],{type:'image/jpeg'}));
+  if(alt.startsWith('blob:'))URL.revokeObjectURL(alt);   // Speicher des alten Bildes freigeben
+  lebenszeichen=Date.now();bilder++;modus.textContent='Live';
 }
-function einzelnStarten(){
-  einzeln=true;meinStream=0;einzelnSeit=Date.now();
-  modus.textContent='Einzelbilder';
-  einzelbild();
+function kopfEnde(a){for(let i=0;i+3<a.length;i++)if(a[i]==13&&a[i+1]==10&&a[i+2]==13&&a[i+3]==10)return i;return -1;}
+// MJPEG zerlegen: Jedes Bild kommt als Kopf mit "Content-Length: n",
+// Leerzeile (CR LF CR LF), dann n Bytes JPEG
+async function live(meinLauf){
+  abbruch=new AbortController();lebenszeichen=Date.now();
+  const r=await fetch('http://'+location.hostname+':81/stream',{signal:abbruch.signal});
+  const leser=r.body.getReader();
+  let puf=new Uint8Array(0),laenge=-1;
+  for(;;){
+    const {done,value}=await leser.read();
+    if(done)return;
+    const neu=new Uint8Array(puf.length+value.length);neu.set(puf);neu.set(value,puf.length);puf=neu;
+    for(;;){
+      if(laenge<0){
+        const e=kopfEnde(puf);if(e<0)break;
+        const m=/Content-Length: *(\d+)/i.exec(new TextDecoder().decode(puf.subarray(0,e)));
+        puf=puf.subarray(e+4);laenge=m?+m[1]:-1;
+      }else if(puf.length>=laenge){
+        if(meinLauf!==lauf)return;
+        zeigeBild(puf.slice(0,laenge));puf=puf.subarray(laenge);laenge=-1;
+      }else break;
+    }
+  }
+}
+setInterval(()=>{if(abbruch&&Date.now()-lebenszeichen>5000)abbruch.abort();},1000);
+async function liveHalten(meinLauf){
+  let leer=0;   // Versuche in Folge ohne ein einziges Bild
+  while(meinLauf===lauf){
+    const vorher=bilder;
+    try{await live(meinLauf);}catch(e){}
+    if(meinLauf!==lauf)return;
+    leer=bilder>vorher?0:leer+1;
+    if(leer>=2&&!einzeln){einzeln=true;modus.textContent='Einzelbilder';einzelbild();}
+    else if(!einzeln)modus.textContent='Verbinde neu ...';
+    await new Promise(r=>setTimeout(r,einzeln?20000:1000));
+  }
 }
 function einzelbild(){if(einzeln)bild.src='/capture?t='+Date.now();}   // ?t= verhindert ein Bild aus dem Browser-Cache
 bild.onload=()=>{if(einzeln)setTimeout(einzelbild,50);};
-bild.onerror=()=>{
-  if(!an)return;
-  if(einzeln){setTimeout(einzelbild,1000);return;}
-  const s=meinStream;
-  modus.textContent='Verbinde neu ...';
-  setTimeout(()=>{if(an&&!einzeln&&meinStream===s)liveStarten();},2500);
-};
-// Aus den Einzelbildern heraus alle 20 s probieren, ob der Stream frei ist
-setInterval(()=>{if(an&&art==='live'&&einzeln&&Date.now()-einzelnSeit>20000)liveStarten();},2000);
-
-// Wird bei jedem Abruf von /status aufgerufen
-function livePruefen(d){
-  if(!an||einzeln||art!=='live')return;
-  const seit=Date.now()-liveSeit;
-  if(d.stream===meinStream){
-    if(d.bildAlter>8000)liveStarten();                        // haengt: 8 s kein Bild
-    else modus.textContent='Live · '+(d.fps/10).toFixed(1)+' B/s';
-  }else if(d.stream===0){
-    if(seit>4000)liveStarten();                               // beendet oder nie angekommen
-  }else if(seit>8000){
-    einzelnStarten();                                         // anderer Browser streamt
-  }
-}
+bild.onerror=()=>{if(einzeln)setTimeout(einzelbild,1000);};
 
 function bildAn(selbst){
   if(an)return;
-  if(document.hidden){pause={selbst:selbst};return;}         // erst, wenn der Tab wieder sichtbar ist
-  an=true;vonSelbst=selbst;
+  an=true;vonSelbst=selbst;lauf++;
   $('ruhe').hidden=true;$('anKnopf').textContent='Bild aus';
-  if(art==='live')liveStarten();else einzelnStarten();
+  if(art==='live'){modus.textContent='Verbinde ...';liveHalten(lauf);}
+  else{einzeln=true;modus.textContent='Einzelbilder';einzelbild();}
 }
 function bildAus(){
-  an=false;einzeln=false;meinStream=0;pause=null;
-  bild.removeAttribute('src');modus.textContent='';            // beendet auch die Verbindung zum Stream
+  an=false;einzeln=false;lauf++;
+  if(abbruch)abbruch.abort();
+  if(bild.src.startsWith('blob:'))URL.revokeObjectURL(bild.src);
+  bild.removeAttribute('src');modus.textContent='';
   $('ruhe').hidden=false;$('anKnopf').textContent='Bild an';
 }
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){if(an){const s=vonSelbst;bildAus();pause={selbst:s};}}
-  else if(pause){const s=pause.selbst;pause=null;bildAn(s);}
-});
 function artWaehlen(neu){
   art=neu;
   try{localStorage.setItem('bildart',art);}catch(e){}
@@ -1400,7 +1406,6 @@ function status(){
     if(anlass&&!warAnlass)bildAn(true);
     if(!anlass&&warAnlass&&an&&vonSelbst)bildAus();
     warAnlass=anlass;
-    livePruefen(d);
     if(d.verbunden)zeige(namen[d.zustand]||'?',klassen[d.zustand]||'');
     else zeige('Keine Verbindung zur Anlage','weg');
     const k=$('knopf');
@@ -1506,7 +1511,7 @@ $('pinKnopf').onclick=()=>{
        /einstellungen   GET          geltende Zeiten, Push eingerichtet?
        /zeiten          POST         Freigabe- und Alarmzeiten (pw)
        /pin             POST         PIN am Tastenfeld (pw)
-       :81/stream       GET          Livebild als MJPEG (stream.cpp), ?t=Kennung
+       :81/stream       GET          Livebild als MJPEG (stream.cpp)
 
    Veraendernde Zugriffe mit Passwort laufen ueber POST: Das Passwort steht
    dann im Inhalt der Anfrage und nicht in der Adresse - es landet weder im
@@ -1536,17 +1541,7 @@ void handleCapture() {
 }
 
 void handleStatus() {
-  /* Stream-Angaben fuer die Ueberwachung im Browser. Erst den Zeitpunkt des
-     letzten Bildes lesen, dann millis(): Andersherum koennte der Stream-Task
-     dazwischen ein neues Bild melden, und die Differenz liefe unter null.  */
-  uint32_t kennung  = streamKennung;
-  uint32_t letztes  = streamLetztesBild;
-  uint32_t jetzt    = millis();
-  uint32_t bildAlter = (kennung && jetzt > letztes) ? jetzt - letztes : 0;
-
   String json = "{\"zustand\":" + String(anlagenZustand) +
-                ",\"stream\":" + String(kennung) +
-                ",\"bildAlter\":" + String(bildAlter) +
                 ",\"verbunden\":" + (hauptknotenVerbunden() ? "true" : "false") +
                 ",\"klingel\":" + (klingelAktiv ? "true" : "false") +
                 ",\"rssi\":" + String((int)wlanSignal) +
@@ -1826,7 +1821,6 @@ void setup() {
     einstellungenSpeichern();
   }
 
-  lichtStarten();                    // vor kameraStarten(), das am Ende auch das Licht setzt
   if (!kameraStarten()) {
     Serial.println("Kamera laesst sich nicht starten - Neustart in 5 s");
     delay(5000);
@@ -1835,7 +1829,6 @@ void setup() {
   Serial.println("Kamera laeuft");
 
   WiFi.onEvent(wlanGetrennt, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  WiFi.setHostname("alarmanlage-cam");
   WiFi.mode(WIFI_STA);               // nur Teilnehmer im WLAN, kein eigener Hotspot
   if (!wlanVerbinden()) {
     Serial.println("Noch kein WLAN - Dashboard vorerst nicht erreichbar, Klingel geht trotzdem");
