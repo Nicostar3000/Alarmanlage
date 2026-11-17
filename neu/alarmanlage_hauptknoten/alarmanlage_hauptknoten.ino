@@ -63,6 +63,14 @@
        ECHO Sensor 4 (ueber Teiler) D0         16
        Link RX (vom ESP32-CAM)      D3          0
        Link TX (zum ESP32-CAM)      D4          2
+       Buzzer S (aktiver Buzzer)    RX          3
+
+   Der aktive Buzzer haengt direkt am NodeMCU: + (Mitte) an 3V3, - an GND,
+   S an RX. S = HIGH schaltet den Ton ein.
+
+   WICHTIG beim Flashen: Der Buzzer-Draht an RX und der Link-Draht an D3
+   muessen vor jedem Upload abgezogen werden, sonst schlaegt der Upload
+   fehl - beide Pins werden vom Programmer benutzt.
 
    PEGELANPASSUNG, zwingend erforderlich
    Der HC-SR04 arbeitet mit 5 V und gibt am Echo-Ausgang 5 V ab. Die GPIOs
@@ -167,7 +175,7 @@ const unsigned long ECHO_TIMEOUT_US = 12000UL;
    auf der Masseseite (0x20), bei Expander 2 sitzt die A0-Kappe auf der
    Plusseite, das setzt Bit 0 und ergibt 0x21.                               */
 const uint8_t ADR_KEYPAD = 0x20;   // Matrixtastatur
-const uint8_t ADR_IO     = 0x21;   // Buzzer und Innentaster
+const uint8_t ADR_IO     = 0x21;   // Innentaster
 
 /* ---------------------------------------------------------------------------
    PINBELEGUNG
@@ -180,12 +188,13 @@ const uint8_t PIN_ECHO[4] = { 14, 12, 13, 16 };   // D5, D6, D7, D0
 const uint8_t PIN_LINK_RX = 0;    // D3, vom ESP32-CAM
 const uint8_t PIN_LINK_TX = 2;    // D4, zum ESP32-CAM
 
-/* Pins am zweiten Portexpander. Der PCF8574 hat Ausgaenge mit offenem
-   Kollektor und einer schwachen internen Stromquelle nach VCC. Er kann
-   deshalb nur kraeftig gegen Masse ziehen, nicht nach VCC treiben. Der
-   Buzzer haengt darum zwischen 3,3 V und P0 und wird mit LOW eingeschaltet
-   (aktiv-LOW-Logik).                                                        */
-const uint8_t P_BUZZER = 0;
+/* Der Buzzer haengt direkt am ESP, am Pin RX (GPIO3). Alle anderen GPIOs
+   sind durch Sensoren, I2C und die Verbindung zum Kameraknoten belegt. RX
+   ist frei, weil der serielle Monitor nur sendet: Serial wird in setup()
+   mit SERIAL_TX_ONLY geoeffnet. HIGH am Pin schaltet den Ton ein.          */
+const uint8_t PIN_BUZZER  = 3;    // RX, S-Pin des aktiven Buzzers
+
+/* Pin am zweiten Portexpander. P0 bleibt frei.                              */
 const uint8_t P_TASTER = 1;
 
 /* Der ESP8266 hat nur eine vollwertige UART, die bereits fuer den seriellen
@@ -259,12 +268,11 @@ char   linkPuffer[48];
 size_t linkLaenge = 0;
 char   dashboardIp[20] = "";
 
-/* Spiegel der Ausgaenge des zweiten Expanders.
+/* Zustand der Pins des zweiten Expanders.
    Der PCF8574 kennt keine einzeln adressierbaren Pins: man schreibt immer
-   alle acht Bits auf einmal. Der aktuelle Stand muss deshalb im Programm
-   mitgefuehrt werden, sonst wuerde ein Schreibzugriff die anderen Pins
-   ueberschreiben. Bit = 1 bedeutet HIGH beziehungsweise Eingang,
-   Bit = 0 bedeutet nach Masse gezogen.                                      */
+   alle acht Bits auf einmal. Bit = 1 bedeutet HIGH beziehungsweise Eingang,
+   Bit = 0 bedeutet nach Masse gezogen. Alle Pins bleiben hier Eingaenge,
+   der Innentaster an P1 wird nur gelesen.                                   */
 uint8_t ioZustand = 0xFF;
 
 bool          buzzerAn      = false;
@@ -329,7 +337,7 @@ void i2cStarten() {
   bool keypadDa = i2cGeraetDa(ADR_KEYPAD);
   bool ioDa     = i2cGeraetDa(ADR_IO);
   Serial.printf("Expander Tastenfeld    (0x%02X): %s\n", ADR_KEYPAD, keypadDa ? "ok" : "FEHLT");
-  Serial.printf("Expander Buzzer/Taster (0x%02X): %s\n", ADR_IO, ioDa ? "ok" : "FEHLT");
+  Serial.printf("Expander Innentaster   (0x%02X): %s\n", ADR_IO, ioDa ? "ok" : "FEHLT");
 
   if (keypadDa && !ioDa) {
     Serial.println(F("  -> Vermutlich haben beide Expander dieselbe Adresse."));
@@ -359,15 +367,13 @@ uint8_t ioLesen() {
 
 void tonAn() {
   if (buzzerAn) return;
-  ioZustand &= ~(1 << P_BUZZER);     // Bit loeschen = Pin auf LOW = Ton an
-  ioSchreiben();
+  digitalWrite(PIN_BUZZER, HIGH);    // HIGH am S-Pin = Ton an
   buzzerAn = true;
 }
 
 void tonAus() {
   if (!buzzerAn) return;
-  ioZustand |= (1 << P_BUZZER);      // Bit setzen = Pin auf HIGH = Ton aus
-  ioSchreiben();
+  digitalWrite(PIN_BUZZER, LOW);     // LOW am S-Pin = Ton aus
   buzzerAn = false;
 }
 
@@ -685,7 +691,14 @@ void keypadBedienen() {
    --------------------------------------------------------------------------- */
 
 void setup() {
-  Serial.begin(115200);
+  /* Buzzer zuerst ausschalten. Serial wird nur zum Senden geoeffnet: mit
+     einem normalen Serial.begin() gehoert der RX-Pin dem UART, der
+     USB-Wandler zieht ihn auf HIGH, und der Buzzer wuerde bei jedem Start
+     dauerhaft toenen.                                                       */
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
+
+  Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
   delay(200);
   Serial.println(F("\n\nAlarmanlage Hauptknoten startet"));
 
@@ -703,7 +716,7 @@ void setup() {
 
   i2cStarten();
 
-  // Ausgangszustand des zweiten Expanders: Buzzer aus, uebrige Pins Eingang
+  // Ausgangszustand des zweiten Expanders: alle Pins Eingang
   ioZustand = 0xFF;
   ioSchreiben();
 
