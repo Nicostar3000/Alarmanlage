@@ -137,6 +137,14 @@ const unsigned long EINGABE_TIMEOUT_MS = 5000;   // angefangene PIN verfaellt
 const uint8_t       MAX_FEHLVERSUCHE   = 5;      // dann Tastensperre
 const unsigned long SPERRE_MS          = 60000;  // Dauer der Tastensperre
 
+// Klaenge (unveraendert aus der Fassung vom 27.10.)
+const uint16_t      KLINGEL_DING_HZ    = 659;    // Ding-Dong: hoher Ton (e''), 0 = ohne Tonhoehe
+const uint16_t      KLINGEL_DONG_HZ    = 523;    // Ding-Dong: tiefer Ton (c''), 0 = ohne Tonhoehe
+const unsigned long FREI_TICK_MS       = 30;     // Freizeichen: so lang ist ein Tick, 0 = Freizeichen aus
+const unsigned long FREI_TICK_PAUSE_MS = 1000;   // Freizeichen: Pause zwischen zwei Ticks
+const int           BUZZER_LEISE_PWM   = 80;     // Lautstaerke des Ticks, 1-1023 (kleiner = leiser)
+const uint16_t      PASSIV_HZ          = 0;      // 0 = aktiver Buzzer; bei passivem Buzzer Tonhoehe, z. B. 2000
+
 /* Plausibilisierung der Sensorwerte.
    Ein einzelner Messwert kann durch ein Streuecho oder eine Reflexion an
    einer Kante falsch sein. Der Zustand eines Sensors wechselt deshalb erst,
@@ -275,20 +283,30 @@ char   dashboardIp[20] = "";
    der Innentaster an P1 wird nur gelesen.                                   */
 uint8_t ioZustand = 0xFF;
 
-bool          buzzerAn      = false;
-unsigned long buzzerWechsel = 0;
+/* Buzzer (wie in der Fassung vom 27.10.). Was gerade am Pin anliegt:
+   BUZZER_STILL, BUZZER_VOLL, BUZZER_LEISE oder eine Frequenz in Hz (ab 100).
+   Steht hier oben und nicht bei den Buzzer-Funktionen, weil die Arduino-IDE
+   Funktionsprototypen vor die erste Funktion setzt - TonSchritt muss dort
+   schon bekannt sein.                                                       */
+const uint16_t BUZZER_STILL = 0;
+const uint16_t BUZZER_VOLL  = 1;
+const uint16_t BUZZER_LEISE = 2;   // per PWM abgeschwaecht
+
+uint16_t      buzzerJetzt   = BUZZER_STILL;
+unsigned long buzzerWechsel = 0;   // fuer piepMuster()
 
 /* Tonfolgen werden nicht mit delay() abgespielt, sondern als kleine
    Ablaufsteuerung: melodieBedienen() prueft bei jedem Schleifendurchlauf, ob
    der naechste Schritt faellig ist. Waehrend ein Bestaetigungston laeuft,
    messen die Sensoren also weiter und das Tastenfeld bleibt bedienbar.      */
-struct TonSchritt { uint16_t anMs; uint16_t ausMs; };
-TonSchritt    melodie[6];
+struct TonSchritt { uint16_t art; uint16_t anMs; uint16_t ausMs; };
+
+TonSchritt    melodie[4];
 uint8_t       melodieLaenge  = 0;
 uint8_t       melodieIndex   = 0;
 bool          melodieLaeuft  = false;
-unsigned long melodieWechsel = 0;
 bool          melodiePhaseAn = false;
+unsigned long melodieWechsel = 0;
 
 /* ---------------------------------------------------------------------------
    I2C-BUS UND PORTEXPANDER
@@ -365,38 +383,53 @@ uint8_t ioLesen() {
    AKTORIK: BUZZER
    --------------------------------------------------------------------------- */
 
-void tonAn() {
-  if (buzzerAn) return;
-  digitalWrite(PIN_BUZZER, HIGH);    // HIGH am S-Pin = Ton an
-  buzzerAn = true;
+// Geschaltet wird nur bei einer Aenderung.
+void buzzer(uint16_t art) {
+  if (art == buzzerJetzt) return;
+  // digitalWrite() beendet auch PWM und tone() - so ist der alte Klang sicher aus
+  digitalWrite(PIN_BUZZER, LOW);
+  if (art == BUZZER_VOLL) {
+    if (PASSIV_HZ) tone(PIN_BUZZER, PASSIV_HZ);
+    else           digitalWrite(PIN_BUZZER, HIGH);
+  } else if (art == BUZZER_LEISE) {
+    analogWrite(PIN_BUZZER, BUZZER_LEISE_PWM);
+  } else if (art != BUZZER_STILL) {
+    tone(PIN_BUZZER, art);
+  }
+  buzzerJetzt = art;
 }
 
-void tonAus() {
-  if (!buzzerAn) return;
-  digitalWrite(PIN_BUZZER, LOW);     // LOW am S-Pin = Ton aus
-  buzzerAn = false;
+// Regelmaessiges Muster fuer FREI (leises Ticken) und ALARM (schnelles Piepen)
+void piepMuster(uint16_t art, unsigned long anMs, unsigned long ausMs) {
+  unsigned long jetzt = millis();
+  bool an = (buzzerJetzt != BUZZER_STILL);
+  if (an && jetzt - buzzerWechsel >= anMs) {
+    buzzer(BUZZER_STILL);
+    buzzerWechsel = jetzt;
+  } else if (!an && jetzt - buzzerWechsel >= ausMs) {
+    buzzer(art);
+    buzzerWechsel = jetzt;
+  }
 }
 
 void melodieStarten(const TonSchritt *schritte, uint8_t anzahl) {
-  if (anzahl > 6) anzahl = 6;
+  if (anzahl > 4) anzahl = 4;
   for (uint8_t i = 0; i < anzahl; i++) melodie[i] = schritte[i];
   melodieLaenge  = anzahl;
   melodieIndex   = 0;
   melodieLaeuft  = true;
   melodiePhaseAn = true;
   melodieWechsel = millis();
-  buzzerAn = false;                  // erzwingt, dass tonAn() wirklich schaltet
-  tonAn();
+  buzzer(melodie[0].art);
 }
 
-// Spielt die laufende Tonfolge Schritt fuer Schritt ab, ohne zu warten
 void melodieBedienen() {
   if (!melodieLaeuft) return;
   unsigned long jetzt = millis();
   const TonSchritt &s = melodie[melodieIndex];
 
   if (melodiePhaseAn && jetzt - melodieWechsel >= s.anMs) {
-    tonAus();
+    buzzer(BUZZER_STILL);
     melodiePhaseAn = false;
     melodieWechsel = jetzt;
   } else if (!melodiePhaseAn && jetzt - melodieWechsel >= s.ausMs) {
@@ -406,29 +439,24 @@ void melodieBedienen() {
       buzzerWechsel = jetzt;
       return;
     }
-    tonAn();
+    buzzer(melodie[melodieIndex].art);
     melodiePhaseAn = true;
     melodieWechsel = jetzt;
   }
 }
 
-// Dauerndes Piepmuster fuer FREI und ALARM, ebenfalls ohne delay()
-void piepMuster(unsigned int anMs, unsigned int ausMs) {
-  unsigned long jetzt = millis();
-  if (buzzerAn && jetzt - buzzerWechsel >= anMs) {
-    tonAus();
-    buzzerWechsel = jetzt;
-  } else if (!buzzerAn && jetzt - buzzerWechsel >= ausMs) {
-    tonAn();
-    buzzerWechsel = jetzt;
-  }
-}
+void tonTastendruck() { static const TonSchritt m[] = { { BUZZER_VOLL, 40, 0 } };                                                melodieStarten(m, 1); }
+void tonOk()          { static const TonSchritt m[] = { { BUZZER_VOLL, 80, 60 }, { BUZZER_VOLL, 80, 60 }, { BUZZER_VOLL, 200, 0 } }; melodieStarten(m, 3); }
+void tonFehler()      { static const TonSchritt m[] = { { BUZZER_VOLL, 300, 120 }, { BUZZER_VOLL, 300, 0 } };                     melodieStarten(m, 2); }
 
-// Die vier Signale der Anlage, akustisch klar unterscheidbar
-void tonTastendruck() { static const TonSchritt m[] = { {40, 0} };                          melodieStarten(m, 1); }
-void tonOk()          { static const TonSchritt m[] = { {80, 60}, {80, 60}, {200, 0} };     melodieStarten(m, 3); }
-void tonFehler()      { static const TonSchritt m[] = { {300, 120}, {300, 0} };             melodieStarten(m, 2); }
-void tonKlingel()     { static const TonSchritt m[] = { {200, 150}, {200, 150}, {200, 0} }; melodieStarten(m, 3); }
+// Ding-Dong: hoher kurzer Ton, dann tiefer langer
+void tonKlingel() {
+  const TonSchritt m[] = {
+    { (uint16_t)(KLINGEL_DING_HZ ? KLINGEL_DING_HZ : BUZZER_VOLL), 350, 60 },
+    { (uint16_t)(KLINGEL_DONG_HZ ? KLINGEL_DONG_HZ : BUZZER_VOLL), 700, 0 }
+  };
+  melodieStarten(m, 2);
+}
 
 /* ---------------------------------------------------------------------------
    SENSORIK: ULTRASCHALL-LAUFZEITMESSUNG
@@ -540,7 +568,7 @@ void setzeZustand(Zustand neu) {
   zustandSeit       = millis();
   durchgangBegonnen = false;
   melodieLaeuft     = false;
-  tonAus();
+  buzzer(BUZZER_STILL);
   buzzerWechsel     = millis();
   zustandSenden();
 
@@ -697,6 +725,7 @@ void setup() {
      dauerhaft toenen.                                                       */
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
+  analogWriteRange(1023);   // fester PWM-Bereich fuer BUZZER_LEISE_PWM, egal welche Core-Version
 
   Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
   delay(200);
@@ -797,7 +826,7 @@ void loop() {
 
     case SCHARF:
       // Ueberwachung aktiv. Jede Belegung des Durchgangs loest Alarm aus.
-      if (!melodieLaeuft) tonAus();
+      if (!melodieLaeuft) buzzer(BUZZER_STILL);
       if (belegtJetzt) setzeZustand(ALARM);
       break;
 
@@ -810,7 +839,10 @@ void loop() {
          - die Freigabe wurde FREIGABE_MS lang nicht genutzt
          Der zweite Fall verhindert, dass eine vergessene Freigabe die
          Anlage dauerhaft abschaltet.                                        */
-      if (!melodieLaeuft) piepMuster(120, 900);
+      if (!melodieLaeuft) {
+        if (FREI_TICK_MS > 0) piepMuster(BUZZER_LEISE, FREI_TICK_MS, FREI_TICK_PAUSE_MS);
+        else                  buzzer(BUZZER_STILL);
+      }
 
       if (belegtJetzt) {
         durchgangBegonnen = true;
@@ -831,7 +863,7 @@ void loop() {
          dauerhaft laufender Signalgeber waere weder zulaessig noch sinnvoll:
          er wuerde die Nachbarschaft belasten und nach kurzer Zeit ignoriert.
          15 s sind lang genug, um aufzufallen.                               */
-      if (!melodieLaeuft) piepMuster(150, 150);
+      if (!melodieLaeuft) piepMuster(BUZZER_VOLL, 150, 150);
       if (jetzt - zustandSeit >= ALARM_MS) setzeZustand(SCHARF);
       break;
   }
