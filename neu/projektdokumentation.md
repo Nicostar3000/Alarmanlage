@@ -22,7 +22,7 @@ Freigeschaltet wird auf drei Wegen:
 
 | Situation | Was passiert |
 |---|---|
-| Anlage scharf, jemand geht durch | Alarm, schnelles Piepen, 15 s lang |
+| Anlage scharf, jemand geht durch | Alarm, schnelles Piepen, bis jemand freigibt |
 | Richtige PIN eingegeben | Bestätigungston, Anlage geht auf FREI |
 | Zustand FREI | langsames Piepen – erinnert daran, dass gerade nicht überwacht wird |
 | Während FREI geht jemand durch | sobald der Durchgang danach 2 s frei ist, wieder SCHARF |
@@ -499,9 +499,9 @@ Vorhänge in der Messlinie stören – Sensor dann versetzen.
 2. Beim Start misst der ESP die Grundlinie. **Durchgang dabei frei halten.**
    Die vier Werte sollten grob der Rahmenbreite entsprechen.
 3. Hand in den Durchgang → schnelles Alarm-Piepen (Monitor: `>> ALARM`).
-   Nach 15 s hört es von selbst auf.
+   Der Alarm hört nicht von selbst auf.
 4. `1234#` → Bestätigungston, Anlage geht auf FREI, langsames Piepen. Das
-   geht auch während eines Alarms und schaltet ihn dabei aus.
+   schaltet auch einen laufenden Alarm aus – nur so endet er.
 5. Durchlaufen → kein Alarm. Ist der Durchgang danach 2 s frei, schärft die
    Anlage wieder (Monitor: `Durchgang beendet`, `>> SCHARF`).
 6. Noch einmal `1234#`, aber nicht durchgehen → nach 20 s
@@ -858,7 +858,6 @@ Alles steht oben im Konfigurationsblock von `alarmanlage_hauptknoten.ino`:
 | `SCHWELLE_CM` | so viel näher als die Grundlinie gilt als belegt, Standard 15 |
 | `FREIGABE_MS` | so lange gilt eine ungenutzte Freigabe, Standard 20 s |
 | `DURCHGANG_ENDE_MS` | so lange muss der Durchgang nach dem Durchgehen frei sein, bis wieder scharf, Standard 2 s |
-| `ALARM_MS` | Alarmdauer, Standard 15 s |
 | `EINGABE_TIMEOUT_MS` | angefangene PIN verfällt, Standard 5 s |
 | `MAX_FEHLVERSUCHE` | Fehlversuche bis zur Sperre, Standard 5 |
 | `SPERRE_MS` | Sperrdauer, Standard 60 s |

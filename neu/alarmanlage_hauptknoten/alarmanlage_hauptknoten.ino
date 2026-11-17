@@ -39,7 +39,8 @@
        --------  ---------------------------  --------------------------
        SCHARF    Durchgang wird ueberwacht    still
        FREI      Durchgang ist freigegeben    langsames Piepen
-       ALARM     unerlaubter Durchgang        schnelles Piepen
+       ALARM     unerlaubter Durchgang        schnelles Piepen, bis zur
+                                              Freigabe
 
        von      nach     Ausloeser
        -------  -------  --------------------------------------------
@@ -47,7 +48,9 @@
        SCHARF   FREI     richtige PIN, Innentaster oder Dashboard
        FREI     SCHARF   Durchgang benutzt und wieder frei, oder
                          Freigabe nach 20 s ungenutzt abgelaufen
-       ALARM    SCHARF   Alarmdauer von 15 s abgelaufen
+       ALARM    FREI     richtige PIN, Innentaster oder Dashboard
+
+   Ein Alarm endet nur durch eine Freigabe, nie von selbst nach einer Zeit.
 
    ---------------------------------------------------------------------------
    VERKABELUNG
@@ -132,7 +135,6 @@ const int  SCHWELLE_CM = 15;                     // so viel naeher als die
                                                  // Grundlinie gilt als belegt
 const unsigned long FREIGABE_MS        = 20000;  // Freigabe laeuft ab
 const unsigned long DURCHGANG_ENDE_MS  = 2000;   // so lange frei = durch
-const unsigned long ALARM_MS           = 15000;  // Alarmdauer
 const unsigned long EINGABE_TIMEOUT_MS = 5000;   // angefangene PIN verfaellt
 const uint8_t       MAX_FEHLVERSUCHE   = 5;      // dann Tastensperre
 const unsigned long SPERRE_MS          = 60000;  // Dauer der Tastensperre
@@ -827,12 +829,13 @@ void loop() {
       break;
 
     case ALARM:
-      /* Alarm laeuft zeitbegrenzt und schaerft danach selbst wieder. Ein
-         dauerhaft laufender Signalgeber waere weder zulaessig noch sinnvoll:
-         er wuerde die Nachbarschaft belasten und nach kurzer Zeit ignoriert.
-         15 s sind lang genug, um aufzufallen.                               */
+      /* Der Alarm laeuft so lange, bis jemand freigibt: richtige PIN am
+         Tastenfeld, Innentaster oder Freigabe aus dem Dashboard. Ein
+         Zeitlimit gibt es bewusst nicht - wer den Durchgang unerlaubt
+         benutzt hat, soll den Alarm nicht einfach aussitzen koennen.
+         Die Freigabe fuehrt direkt nach FREI (siehe setzeZustand-Aufrufe
+         in keypadBedienen(), linkZeileAuswerten() und beim Innentaster).    */
       if (!melodieLaeuft) piepMuster(150, 150);
-      if (jetzt - zustandSeit >= ALARM_MS) setzeZustand(SCHARF);
       break;
   }
 

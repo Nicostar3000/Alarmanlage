@@ -202,8 +202,7 @@ stateDiagram-v2
     [*] --> SCHARF: Start + Grundlinie messen
 
     SCHARF --> ALARM: Sensor löst aus
-    ALARM --> SCHARF: nach 15 s
-    ALARM --> FREI: Freigabe
+    ALARM --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
 
     SCHARF --> FREI: richtige PIN<br/>Innentaster<br/>Dashboard-Freigabe
 
@@ -218,7 +217,7 @@ stateDiagram-v2
 
 | Situation | Was passiert |
 |---|---|
-| Anlage scharf, jemand geht durch | 🔊 Alarm, schnelles Piepen, 15 s lang |
+| Anlage scharf, jemand geht durch | 🔊 Alarm, schnelles Piepen, bis jemand freigibt |
 | Richtige PIN | ✅ Bestätigungston, Anlage geht auf **FREI** |
 | Freigabe während ALARM | Alarm aus, die Anlage geht direkt auf **FREI** |
 | Zustand FREI | langsames Piepen – erinnert daran, dass gerade nicht überwacht wird |
@@ -426,7 +425,6 @@ Hauptknoten, oben im Sketch (Konfigurationsblock):
 | `SCHWELLE_CM` | 15 | so viel näher als die Grundlinie gilt als belegt |
 | `FREIGABE_MS` | 20 s | so lange gilt eine ungenutzte Freigabe |
 | `DURCHGANG_ENDE_MS` | 2 s | so lange frei nach dem Durchgehen, dann wieder scharf |
-| `ALARM_MS` | 15 s | Alarmdauer |
 | `EINGABE_TIMEOUT_MS` | 5 s | angefangene PIN verfällt |
 | `MAX_FEHLVERSUCHE` | 5 | Fehlversuche bis zur Sperre |
 | `SPERRE_MS` | 60 s | Sperrdauer |
