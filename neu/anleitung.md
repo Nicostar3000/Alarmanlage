@@ -37,7 +37,7 @@ Rest des Hauptknotens:
 |---|---|---|
 | HC-SR04 (alle 4) | `VIN` | 5 V |
 | PCF8574 (beide) | `3V3` | 3,3 V |
-| Buzzer | `3V3`, Signal an Expander #2 `P0` | 3,3 V |
+| Buzzer | `3V3`, Signal an `RX` | 3,3 V |
 
 > **Die Expander müssen an 3,3 V, nicht an 5 V.** Auf den Modulen sitzen
 > Pull-up-Widerstände an SDA und SCL, die auf VCC gehen. Bei 5 V lägen dann
@@ -83,7 +83,7 @@ Lötbrücken bzw. Jumper-Kappen an A0, A1, A2 ein:
 | Expander | Adresse | A0 | A1 | A2 | Aufgabe |
 |---|---|---|---|---|---|
 | #1 | 0x20 | GND | GND | GND | Tastenfeld |
-| #2 | 0x21 | **VCC** | GND | GND | Buzzer, Innentaster |
+| #2 | 0x21 | **VCC** | GND | GND | Innentaster |
 
 Bei Modulen mit nur zwei Stiftreihen gilt: Kappe drauf = HIGH, Kappe ab =
 LOW. Dann ergibt sich ab Werk 0x27, und für #2 ziehst du die A0-Kappe ab
@@ -105,8 +105,10 @@ I2C-Geräte“ ausgibt – diese Werte kommen in `ADR_KEYPAD` und `ADR_IO`.
 | ECHO Sensor 4 (über Teiler) | D0 | 16 |
 | Link RX (vom ESP32-CAM) | D3 | 0 |
 | Link TX (zum ESP32-CAM) | D4 | 2 |
+| Buzzer `S` | RX | 3 |
 
-`RX` und `TX` bleiben frei – über sie laufen Upload und serieller Monitor.
+`TX` bleibt frei – darüber läuft der serielle Monitor. An `RX` hängt der
+Buzzer; den Draht vor jedem Upload abziehen.
 
 Die Echo-Leitungen müssen **direkt an den ESP**. Die Pulse sind 60 bis
 1500 Mikrosekunden lang, ein I2C-Zugriff dauert schon über 100 µs – über den
@@ -154,17 +156,17 @@ Pads ist es umgekehrt – dann im Sketch die beiden Vierergruppen
 
 Dazu `VCC` an 3V3, `GND` an GND, `SDA` an D1, `SCL` an D2.
 
-## Verkabelung Expander #2 (0x21, Buzzer und Innentaster)
+## Verkabelung Expander #2 (0x21, Innentaster) und Buzzer
 
 | Anschluss | Expander |
 |---|---|
-| Buzzer `S` | P0 |
 | Innentaster | P1 |
 
-Buzzer: `+` (Mitte) an **3V3**, `−` an GND, `S` an P0. Der Sketch schaltet
-P0 auf LOW, um den Buzzer einzuschalten (aktiv-LOW): Der PCF8574 kann einen
-Pin nur kräftig nach Masse ziehen, nach 3,3 V liefert er nur einen schwachen
-Strom.
+`P0` bleibt frei.
+
+Buzzer: `+` (Mitte) an **3V3**, `−` an GND, `S` an `RX` des NodeMCU – direkt
+am ESP, nicht am Expander. Der Sketch schaltet `RX` auf HIGH, um den Buzzer
+einzuschalten.
 
 Innentaster: ein Bein an P1, das andere an GND. Der 4-polige Taster hat
 intern zwei fest verbundene Paare – nimm zwei **diagonal**
@@ -173,8 +175,8 @@ gegenüberliegende Beine, dann liegst du garantiert richtig.
 Dazu `VCC` an 3V3, `GND` an GND, `SDA` an D1, `SCL` an D2.
 
 Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
-Ein passiver Buzzer bräuchte eine Wechselspannung in Tonhöhe – die kann der
-Expander über I2C nicht schnell genug erzeugen.
+Ein passiver Buzzer bräuchte eine Wechselspannung in Tonhöhe – die erzeugt
+der Sketch nicht.
 
 ## Spannungsteiler (4× identisch)
 
@@ -261,11 +263,12 @@ Prüfen, dann Reset.
 tauschen.
 
 **Buzzer bleibt stumm oder klickt nur:** Es ist ein passiver Buzzer – der
-Sketch braucht einen aktiven (KY-012). Oder `S` hängt nicht an P0 von
-Expander #2.
+Sketch braucht einen aktiven (KY-012). Oder `S` hängt nicht an `RX` des
+NodeMCU.
 
-**Buzzer piept dauernd:** `S` an P0 und `+` an 3V3 prüfen; steht im Monitor
-`Expander Buzzer/Taster (0x21): FEHLT`, antwortet der zweite Expander nicht.
+**Buzzer piept dauernd:** `S` an `RX`, `+` an 3V3 und `−` an GND prüfen. Läuft
+noch ein Sketch mit normalem `Serial.begin()`, liegt `RX` dauerhaft auf HIGH
+– dann den aktuellen Hauptknoten-Sketch flashen.
 
 **Anlage springt nach der Freigabe sofort wieder auf SCHARF:** Jemand stand
 noch in der Messlinie und ist 2 s danach wieder raus – das gilt als
@@ -289,8 +292,8 @@ läuft noch das `CameraWebServer`-Beispiel statt `kameraknoten.ino`.
 abonniert? Im Dashboard unter „Technik“ steht, wie die letzte Meldung
 ausgegangen ist (`Push ok` / `Push Fehler …`). Ohne Internet geht kein Push.
 
-**Upload am ESP8266 startet nicht:** Draht von D3 abziehen. D3 ist auch die
-FLASH-Taste.
+**Upload am ESP8266 startet nicht:** Drähte von D3 und `RX` abziehen. D3 ist
+auch die FLASH-Taste, an `RX` hängt der Buzzer.
 
 **Hauptknoten startet nicht, solange die Kamera aus ist:** Der stromlose
 ESP32-CAM zieht D3 oder D4 auf LOW. Beide Boards aus derselben Quelle
