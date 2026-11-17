@@ -69,8 +69,9 @@ A0  RSV RSV SD3 SD2 SD1 CMD SD0 CLK GND 3V3 EN  RST GND  VIN
 Welche Seite oben und welche unten liegt, hängt davon ab, wie herum du das
 Board eingesteckt hast – lies einfach die Beschriftung ab.
 
-Du brauchst: **D0, D1, D2, D3, D4, D5, D6, D7, D8, 3V3, GND, VIN**. `RX` und
-`TX` bleiben frei – über sie laufen Upload und serieller Monitor.
+Du brauchst: **D0, D1, D2, D3, D4, D5, D6, D7, D8, RX, 3V3, GND, VIN**. An
+`RX` hängt der Buzzer (Teil 7). `TX` bleibt frei – darüber läuft der serielle
+Monitor.
 
 ---
 
@@ -243,18 +244,22 @@ Vierergruppen `zeilenPins` und `spaltenPins` tauschen.
 
 ## Teil 7 – Buzzer und Innentaster (5 Kabel)
 
-Buzzer (3 Pins: `S`, Mitte `+`, `−`). Er hängt am **Expander #2**:
+Buzzer (3 Pins: `S`, Mitte `+`, `−`). Er hängt **direkt am ESP**, nicht am
+Expander:
 
 | Nr. | Von | Nach |
 |---|---|---|
 | 22 | Buzzer `+` (Mitte) | untere rote Schiene (3,3 V) |
 | 23 | Buzzer `−` | untere blaue Schiene |
-| 24 | Buzzer `S` | Expander #2 `P0` |
+| 24 | Buzzer `S` | Spalte von ESP `RX` |
 
-Der Sketch schaltet `P0` auf LOW, um den Buzzer einzuschalten. Das ist
-Absicht: Der PCF8574 kann einen Pin nur kräftig nach Masse ziehen, nach
-3,3 V liefert er nur einen schwachen Strom. Er muss ein **aktiver** Buzzer
-sein (KY-012, piept von selbst).
+Der Sketch schaltet `RX` auf HIGH, um den Buzzer einzuschalten. Er muss ein
+**aktiver** Buzzer sein (KY-012, piept von selbst).
+
+> **Vor jedem Upload Kabel 24 abziehen.** `RX` gehört beim Hochladen dem
+> Programmer – mit dem Buzzer dran schlägt der Upload fehl.
+
+`P0` von Expander #2 bleibt frei.
 
 Innentaster (4-polig). Die vier Beine sind paarweise fest verbunden – nimm
 zwei, die sich **diagonal** gegenüberliegen, dann liegst du garantiert
