@@ -2,7 +2,7 @@
 
 Nico Arndt, Mats Packruhn · Klasse AIFS51 · Lernfeld 7 – Cyber-Physische Systeme
 
-Stand: 30. November 2026 (Sketche vom 17. November 2026)
+Stand: 17. November 2026
 
 Diese Datei ist die ausführliche Bau- und Betriebsanleitung. Die
 Projektdokumentation für die Abgabe liegt im Ordner `abgabe`.
