@@ -1,6 +1,11 @@
 # Alarmanlage – Projektdokumentation
 
-Stand: 10. November 2026
+Nico, Mats · Klasse AIFS51 · Lernfeld 7 – Cyber-Physische Systeme
+
+Stand: 17. November 2026
+
+Diese Datei ist die ausführliche Bau- und Betriebsanleitung. Die
+Projektdokumentation für die Abgabe liegt im Ordner `abgabe`.
 
 ---
 
@@ -68,7 +73,7 @@ als Reserve liegen.
 |---|---|---|
 | ESP8266MOD (NodeMCU) | 1 | Hauptknoten (zweiter bleibt Reserve) |
 | ESP32-CAM (AI-Thinker) mit USB-Adapter (ESP32-CAM-MB) | 1 | Kameraknoten |
-| PCF8574-Portexpander | 2 | Tastenfeld; Buzzer und Innentaster (dritter Reserve) |
+| PCF8574-Portexpander | 2 | Tastenfeld; Innentaster (dritter Reserve) |
 | HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
 | 4×4-Matrix-Tastenfeld (8 Pins) | 1 | PIN-Eingabe |
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
@@ -133,7 +138,7 @@ Vom NodeMCU aus versorgst du den Rest des Hauptknotens:
 |---|---|---|
 | HC-SR04 (alle 4) | `VIN` | 5 V |
 | PCF8574 (beide) | `3V3` | 3,3 V |
-| Buzzer | `3V3`, Signal an Expander #2 `P0` | 3,3 V |
+| Buzzer | `3V3`, Signal an `RX` | 3,3 V |
 
 > **Die Expander müssen an 3,3 V, nicht an 5 V.** Auf den Modulen sitzen
 > Pull-up-Widerstände an SDA und SCL, die auf VCC gehen. Bei 5 V lägen dann
@@ -327,7 +332,7 @@ gelbe Jumper-Kappen.
 | Expander | Adresse | A0 | A1 | A2 | Aufgabe |
 |---|---|---|---|---|---|
 | #1 | 0x20 | GND | GND | GND | Tastenfeld |
-| #2 | 0x21 | **VCC** | GND | GND | Buzzer, Innentaster |
+| #2 | 0x21 | **VCC** | GND | GND | Innentaster |
 
 Die Module gibt es in zwei Bauformen:
 
@@ -383,30 +388,35 @@ Pads ist es umgekehrt – dazu unten mehr.
 
 ### Schritt 6 – Buzzer und Innentaster
 
-Buzzer und Innentaster hängen beide an **Expander #2**:
+Der Buzzer hängt **direkt am NodeMCU**, der Innentaster an **Expander #2**:
 
-| Anschluss | Expander #2 |
+| Anschluss | Ziel |
 |---|---|
-| Buzzer `S` | P0 |
-| Innentaster | P1 |
+| Buzzer `S` | NodeMCU `RX` (GPIO3) |
+| Buzzer `+` (Mitte) | 3V3 |
+| Buzzer `−` | GND |
+| Innentaster | Expander #2 `P1` |
 
-Buzzer: `+` (Mitte) an **3V3**, `−` an GND, `S` an P0.
+`P0` von Expander #2 bleibt frei.
 
 Innentaster: ein Bein an P1, das andere an GND. Der 4-polige Taster hat
 intern zwei fest verbundene Paare – nimm zwei **diagonal**
 gegenüberliegende Beine, dann liegst du garantiert richtig.
 
-Der Sketch schaltet den Buzzer ein, indem er P0 auf **LOW** legt
-(aktiv-LOW). Das hat einen elektrischen Grund: Der PCF8574 hat
-quasi-bidirektionale Ausgänge. Eine 0 zieht den Pin kräftig nach Masse, eine 1
-schaltet nur eine schwache interne Stromquelle nach VCC ein. Er kann also gut
-Strom aufnehmen, aber kaum Strom liefern. Weil der Expander keine einzelnen
-Pins kennt, sondern immer alle acht Bits auf einmal schreibt, führt der Sketch
-den Stand im Programm mit (`ioZustand`).
+Der Sketch schaltet den Buzzer ein, indem er `RX` auf **HIGH** legt. Alle
+anderen GPIOs sind durch Sensoren, I2C und die Verbindung zur Kamera belegt.
+`RX` ist frei, weil der serielle Monitor nur sendet: `setup()` schaltet den
+Buzzer zuerst aus und öffnet `Serial` dann mit `SERIAL_TX_ONLY`. Mit einem
+normalen `Serial.begin()` würde der USB-Wandler `RX` auf HIGH ziehen, und der
+Buzzer tönte dauerhaft.
+
+> **Vor jedem Upload den Draht an `RX` abziehen.** Beim Hochladen benutzt der
+> Programmer diesen Pin – mit dem Buzzer dran schlägt der Upload fehl.
 
 Der Sketch setzt einen **aktiven** Buzzer voraus (KY-012, piept von selbst).
 Ein passiver Buzzer braucht eine Wechselspannung in der gewünschten Tonhöhe –
-die kann der Expander über den I2C-Bus nicht schnell genug erzeugen.
+die erzeugt der Sketch nicht. Die verschiedenen Signale unterscheiden sich
+deshalb nicht in der Tonhöhe, sondern im Piepmuster.
 
 ### Schritt 7 – Zwischentest Bedienung
 
@@ -899,8 +909,9 @@ Neustart.
 | Alarm löst nie aus | Grundlinie wurde gemessen, während etwas im Weg stand – frei räumen, Reset |
 | Beim Start `Sensor x: KEIN ECHO` | Sensor falsch verkabelt (5 V, GND, Trig an D8, Echo über den Teiler) oder die Gegenseite schluckt den Schall – prüfen, Reset |
 | Keypad meldet falsche Tasten | `zeilenPins` und `spaltenPins` im Sketch tauschen |
-| Buzzer stumm oder klickt nur | passiver Buzzer – der Sketch braucht einen aktiven (KY-012); oder `S` hängt nicht an P0 von Expander #2 |
-| Buzzer piept dauernd | `S` an P0 und `+` an 3V3 prüfen; steht im Monitor `Expander Buzzer/Taster (0x21): FEHLT`, antwortet der zweite Expander nicht |
+| Buzzer stumm oder klickt nur | passiver Buzzer – der Sketch braucht einen aktiven (KY-012); oder `S` hängt nicht an `RX` des NodeMCU |
+| Buzzer piept dauernd | `S` an `RX`, `+` an 3V3 und `−` an GND prüfen; läuft noch ein alter Sketch mit normalem `Serial.begin()`, liegt `RX` dauerhaft auf HIGH – aktuellen Hauptknoten-Sketch flashen |
+| Innentaster reagiert nicht | Taster an P1 von Expander #2 und GND prüfen; steht im Monitor `Expander Innentaster (0x21): FEHLT`, antwortet der zweite Expander nicht |
 | Anlage springt nach der Freigabe sofort wieder auf SCHARF | Jemand stand noch in der Messlinie und war 2 s danach draußen – das gilt als Durchgang. Erst freischalten, dann durchgehen |
 | Kamera läuft auf dem Adapter, einzeln verkabelt aber nicht (Monitor leer, IP nicht erreichbar) | falscher GND-Pin – nur den GND neben 5V benutzen; Kabel auf IO12 statt IO13; Adapter-Buchsen spiegelverkehrt gesteckt – siehe Schritt 12 |
 | Kamerabild schwarz, `Kamera-Fehler 0x…` | Flachbandkabel sitzt nicht richtig – Stecker öffnen, neu einschieben |
@@ -915,7 +926,7 @@ Neustart.
 | Bild ruckelt | unter „Bild“ kleinere Auflösung oder höhere Zahl bei Qualität; Signalstärke unter „Technik“ prüfen |
 | Bildstreifen oder Aussetzer | `XCLK_HZ` auf 16000000 senken |
 | Push kommt nicht an | unter „Technik“ nachsehen: `Push ok`, aber nichts auf dem Handy → in der App genau das Thema aus `NTFY_THEMA` abonniert? Akku-Optimierung für ntfy ausschalten. `Push Fehler -…` (negativ) → `ntfy.sh` nicht erreichbar, Internet prüfen; `Push Fehler 429` → zu viele Meldungen, kurz warten; `Push aus` → `NTFY_THEMA` ist leer |
-| Upload am ESP8266 startet nicht | Draht von D3 abziehen – D3 ist auch die FLASH-Taste |
+| Upload am ESP8266 startet nicht | Drähte von D3 und `RX` abziehen – D3 ist auch die FLASH-Taste, an `RX` hängt der Buzzer |
 | Hauptknoten startet nicht, solange die Kamera aus ist | stromloser ESP32-CAM zieht D3 oder D4 auf LOW – siehe Schritt 15, Test 6 |
 | Board nicht erkannt | siehe 5.4 |
 
@@ -990,7 +1001,7 @@ benannt:
    dauerhaft im Flash des ESP32-CAM. Für die Uhrzeit ohne Internet käme die
    DS1307 zum Einsatz. Ebenso ließen sich die Kamera-Einstellungen im Flash
    speichern.
-8. **Status-LED** innen: Am zweiten Expander sind P2 bis P7 noch frei. Eine
+8. **Status-LED** innen: Am zweiten Expander sind P0 und P2 bis P7 noch frei. Eine
    LED mit Vorwiderstand gegen 3,3 V, die bei FREI leuchtet und bei ALARM
    blinkt – das 3D-Modell der Innenseite hat sie schon.
 9. **Nachtmodus** – zu einer Uhrzeit das Piepen bei FREI und die Klingel am
@@ -1019,6 +1030,7 @@ Außerhalb von `neu`:
 | Datei / Ordner | Inhalt |
 |---|---|
 | `README.md` | Überblick fürs GitHub-Repo mit Diagrammen und 3D-Modellen |
+| `abgabe/` | Projektdokumentation (.docx, .pdf), Präsentation (.pptx) und der Quellcode für die Abgabe, Zugangsdaten durch Platzhalter ersetzt |
 | `docs/` | Renderings und STL-Modelle, dazu das Python-Skript, das sie erzeugt |
 | `CameraWebServerScript/` | Espressif-Beispiel, nur für den Kameratest in Schritt 2 |
 
