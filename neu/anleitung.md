@@ -1,5 +1,7 @@
 # Alarmanlage – Verkabelung (Kurzfassung)
 
+Nico Arndt, Mats Packruhn · Klasse AIFS51 · Lernfeld 7
+
 Zwei Boards:
 
 - **Hauptknoten** – ESP8266 mit Sensoren, Tastenfeld, Buzzer, Innentaster.
