@@ -4,6 +4,8 @@
 
 **Vier Ultraschallsensoren · PIN-Tastenfeld · Kamera · Klingel · Web-Dashboard**
 
+Nico Arndt · Mats Packruhn · Klasse AIFS51 · Lernfeld 7 – Cyber-Physische Systeme
+
 ![ESP8266](https://img.shields.io/badge/Hauptknoten-ESP8266-blue?logo=espressif&logoColor=white)
 ![ESP32-CAM](https://img.shields.io/badge/Kameraknoten-ESP32--CAM-red?logo=espressif&logoColor=white)
 ![Arduino](https://img.shields.io/badge/IDE-Arduino-00979D?logo=arduino&logoColor=white)
@@ -258,6 +260,7 @@ stateDiagram-v2
 | `D0` | 16 | ECHO Sensor 4 (über Spannungsteiler) |
 | `D4` | 2 | TX → ESP32-CAM GPIO13 |
 | `D3` | 0 | RX ← ESP32-CAM GPIO14 |
+| `RX` | 3 | Buzzer `S` (HIGH = Ton an) |
 | `3V3` | – | PCF8574 ×2, Buzzer `+` |
 | `VIN` | – | VCC der HC-SR04 (5 V) |
 
@@ -266,7 +269,11 @@ stateDiagram-v2
 | Expander | Adresse | Aufgabe |
 |:---:|:---:|---|
 | #1 | `0x20` | 4×4-Tastenfeld (P0–P3 Zeilen, P4–P7 Spalten) |
-| #2 | `0x21` | Buzzer `S` an P0 (LOW = Ton an), Innentaster an P1 |
+| #2 | `0x21` | Innentaster an P1 (P0 und P2–P7 frei) |
+
+Der Buzzer hängt nicht am Expander, sondern direkt am NodeMCU: `S` an `RX`,
+`+` an `3V3`, `−` an GND. Der Sketch öffnet den seriellen Monitor nur zum
+Senden (`SERIAL_TX_ONLY`), deshalb ist `RX` frei.
 
 > Je nach Modul-Bauform sind es `0x27` / `0x26`. Maßgeblich ist die Ausgabe
 > beim Start unter „Gefundene I2C-Geräte".
@@ -302,6 +309,7 @@ Buchsen `5V` und `GND` per Kabel an `5V` der Kamera bzw. an die GND-Schiene.
 > - **PCF8574 an 3,3 V, nicht an 5 V!** Sonst liegen 5 V auf dem I²C-Bus und der ESP stirbt.
 > - An der ESP32-CAM **nur den GND neben 5V** benutzen. Der GND zwischen `IO0` und `VCC` ist bei manchen Boards kein Masse-Pin – dann startet die Kamera nicht. `IO12` frei lassen.
 > - `D3` und `D4` sind Boot-Pins und müssen beim Start HIGH sein. Ein stromloser ESP32-CAM kann sie nach unten ziehen – beide Boards aus derselben Quelle versorgen.
+> - Vor jedem Upload auf den NodeMCU die Drähte an `RX` (Buzzer) und `D3` abziehen – beide Pins braucht der Programmer.
 > - Vor jeder Änderung an der Verkabelung **USB abziehen**.
 
 Die komplette Kabel-für-Kabel-Anleitung steht in
@@ -315,7 +323,7 @@ Die komplette Kabel-für-Kabel-Anleitung steht in
 |---|:---:|---|
 | ESP8266MOD (NodeMCU) | 1 | Hauptknoten |
 | ESP32-CAM (AI-Thinker) mit USB-Adapter (ESP32-CAM-MB) | 1 | Kameraknoten |
-| PCF8574-Portexpander | 2 | Tastenfeld; Buzzer und Innentaster |
+| PCF8574-Portexpander | 2 | Tastenfeld; Innentaster |
 | HC-SR04 Ultraschallsensor | 4 | Durchgangserkennung |
 | 4×4-Matrix-Tastenfeld | 1 | PIN-Eingabe |
 | Buzzer 3-Pin (KY-012, aktiv) | 1 | Signal- und Alarmton |
@@ -476,7 +484,12 @@ Nachtmodus, Gäste-PIN, Bilder auf SD, Türkontakt) stehen in der
 ```
 Alarmanlage/
 ├── README.md                    ← diese Datei
+├── LIESMICH.md                  Kurzüberblick: wo liegt was
 ├── Alarmanlage Schaltplan.png   Schaltplan
+├── abgabe/                      Abgabe Lernfeld 7
+│   ├── Alarmanlage_Projektdokumentation.docx / .pdf
+│   ├── Alarmanlage_Praesentation.pptx
+│   └── quellcode/               beide Sketche, Zugangsdaten durch Platzhalter ersetzt
 ├── docs/
 │   ├── bilder/                  Renderings der 3D-Modelle
 │   ├── modelle/                 STL-Dateien (in GitHub drehbar)
@@ -496,6 +509,6 @@ Alarmanlage/
 
 <div align="center">
 
-Ausbildung · Lernfeld 7 · Projekt Alarmanlage
+Nico Arndt · Mats Packruhn · AIFS51 · Lernfeld 7 · Projekt Alarmanlage
 
 </div>

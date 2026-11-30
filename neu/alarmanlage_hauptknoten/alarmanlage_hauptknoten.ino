@@ -1,6 +1,7 @@
 /* ===========================================================================
    ALARMANLAGE - HAUPTKNOTEN
    Lernfeld 7, Cyber-Physische Systeme
+   Autoren:      Nico Arndt, Mats Packruhn (Klasse AIFS51)
    ---------------------------------------------------------------------------
    Board:        NodeMCU 1.0 (ESP-12E Module), ESP8266 mit 80 MHz
    Bibliotheken: Keypad (Mark Stanley, Alexander Brevig)
@@ -114,7 +115,7 @@
 
    ---------------------------------------------------------------------------
    HINWEIS VOR DER ABGABE
-   Im Konfigurationsblock stehen die PIN im Klartext. Fuer eine Abgabe
+   Im Konfigurationsblock steht die PIN im Klartext. Fuer eine Abgabe
    gegebenenfalls durch einen Platzhalter ersetzen.
    =========================================================================== */
 

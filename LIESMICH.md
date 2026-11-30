@@ -1,6 +1,8 @@
 # Projekt Alarmanlage – wo liegt was
 
-**Aktueller Stand: Ordner `neu`.**
+Nico Arndt, Mats Packruhn · Klasse AIFS51 · Lernfeld 7
+
+**Aktueller Stand: Ordner `neu`. Abgabe: Ordner `abgabe`.**
 
 | Was | Datei |
 |---|---|
@@ -10,6 +12,9 @@
 | Ausführliche Doku | `neu/projektdokumentation.md` |
 | Kurzfassung Verkabelung | `neu/anleitung.md` |
 | Steckanleitung Kabel für Kabel | `neu/steckanleitung.md` |
+| Projektdokumentation für die Abgabe | `abgabe/Alarmanlage_Projektdokumentation.docx` und `.pdf` |
+| Präsentation | `abgabe/Alarmanlage_Praesentation.pptx` |
+| Quellcode für die Abgabe (ohne Zugangsdaten) | `abgabe/quellcode/` |
 
 Sonst noch:
 

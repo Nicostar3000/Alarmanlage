@@ -1,5 +1,7 @@
 # Steckanleitung – Kabel für Kabel
 
+Nico Arndt, Mats Packruhn · Klasse AIFS51 · Lernfeld 7
+
 Jedes Kabel einzeln, in der Reihenfolge, in der du es stecken sollst.
 
 **Grundregel: USB abziehen, bevor du irgendetwas umsteckst.**
