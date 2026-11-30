@@ -1,6 +1,7 @@
 /* ===========================================================================
    ALARMANLAGE - KAMERAKNOTEN
    Lernfeld 7, Cyber-Physische Systeme
+   Autoren:          Nico, Mats (Klasse AIFS51)
    ---------------------------------------------------------------------------
    Board:            AI Thinker ESP32-CAM
    Partition Scheme: Huge APP (3MB No OTA/1MB SPIFFS)
@@ -44,7 +45,8 @@
        Klingelknopf gegen GND     GPIO15
        Blitz-LED (auf der Platine) GPIO4
        Masse                      GND         GND des ESP8266
-       Versorgung                 5V / GND    externes Netzteil
+       Versorgung                 5V / GND    5V-Buchse des USB-Adapters
+                                              (ESP32-CAM-MB)
 
    Sende- und Empfangsleitung sind gekreuzt: was der eine sendet, empfaengt
    der andere. Die gemeinsame Masse ist zwingend, sonst fehlt den Pegeln der
