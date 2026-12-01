@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f6f8fa"/></linearGradient>
+<pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#eaeef2" stroke-width="1"/></pattern>
+<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#cf222e" stop-opacity="0.1"/><stop offset="1" stop-color="#cf222e" stop-opacity="0"/></radialGradient>
+<style>
+.b{stroke:#cf222e;stroke-width:3;stroke-linecap:round;opacity:.35;animation:scan 1.6s infinite}
+.b2{animation-delay:.4s}.b3{animation-delay:.8s}.b4{animation-delay:1.2s}
+@keyframes scan{0%,100%{opacity:.35}8%{opacity:1}25%{opacity:.35}}
+.dot{animation:blink 1.6s infinite}@keyframes blink{0%,60%{opacity:1}61%,100%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.b,.dot{animation:none;opacity:.8}}
+</style></defs>
+<rect width="1280" height="420" rx="16" fill="url(#bg)"/>
+<rect width="1280" height="420" rx="16" fill="url(#g)" opacity=".6"/>
+<circle cx="1010" cy="210" r="260" fill="url(#glow)"/>
+<rect x="72" y="62" width="352" height="30" rx="15" fill="#ffebe9"/>
+<circle cx="92" cy="77" r="5" fill="#cf222e" class="dot"/>
+<text x="106" y="82" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="600" letter-spacing="1.5" fill="#cf222e">LERNFELD 7 · CYBER-PHYSISCHE SYSTEME</text>
+<text x="70" y="168" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="72" font-weight="800" letter-spacing="-2" fill="#1f2328">Alarmanlage</text>
+<text x="72" y="210" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="24" fill="#59636e">Durchgangsüberwachung für den Türrahmen</text>
+<text x="72" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#1f2328">4</text>
+<text x="72" y="326" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e">Messlinien</text>
+<line x1="168" y1="268" x2="168" y2="328" stroke="#d0d7de"/>
+<text x="190" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#1f2328">≤ 0,4 s</text>
+<text x="190" y="326" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e">bis zum Alarm</text>
+<line x1="336" y1="268" x2="336" y2="328" stroke="#d0d7de"/>
+<text x="358" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#1f2328">3</text>
+<text x="358" y="326" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e">Freigabewege</text>
+<line x1="476" y1="268" x2="476" y2="328" stroke="#d0d7de"/>
+<text x="498" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="700" fill="#1f2328">2</text>
+<text x="498" y="326" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e">Knoten</text>
+<text x="72" y="378" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e">ESP8266 · ESP32-CAM · HC-SR04 · PCF8574 · ntfy</text>
+<rect x="880" y="74" width="230" height="306" fill="none" stroke="#8c959f" stroke-width="14" stroke-linejoin="round"/>
+<line x1="820" y1="387" x2="1230" y2="387" stroke="#8c959f" stroke-width="3"/>
+<rect x="876" y="135.32" width="12" height="12" rx="2" fill="#1f2328"/>
+<line class="b b1" x1="892" y1="141.32" x2="1100" y2="141.32"/>
+<rect x="876" y="202.64000000000001" width="12" height="12" rx="2" fill="#1f2328"/>
+<line class="b b2" x1="892" y1="208.64000000000001" x2="1100" y2="208.64000000000001"/>
+<rect x="876" y="269.96000000000004" width="12" height="12" rx="2" fill="#1f2328"/>
+<line class="b b3" x1="892" y1="275.96000000000004" x2="1100" y2="275.96000000000004"/>
+<rect x="876" y="337.28000000000003" width="12" height="12" rx="2" fill="#1f2328"/>
+<line class="b b4" x1="892" y1="343.28000000000003" x2="1100" y2="343.28000000000003"/>
+<rect x="937.0" y="30" width="116" height="28" rx="14" fill="#ffebe9" stroke="#cf222e" stroke-opacity=".5"/>
+<circle cx="957.0" cy="44" r="5" fill="#cf222e" class="dot"/>
+<text x="969.0" y="49" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" letter-spacing="2" fill="#cf222e">SCHARF</text>
+<rect x="1150" y="194" width="64" height="112" rx="8" fill="#d0d7de"/>
+<circle cx="1182" cy="212" r="7" fill="#ffffff" stroke="#59636e" stroke-width="2"/>
+<circle cx="1182" cy="232" r="5" fill="#d4a72c"/>
+<rect x="1159" y="246" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1171" y="246" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1183" y="246" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1195" y="246" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1159" y="259" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1171" y="259" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1183" y="259" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1195" y="259" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1159" y="272" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1171" y="272" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1183" y="272" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1195" y="272" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1159" y="285" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1171" y="285" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1183" y="285" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+<rect x="1195" y="285" width="9" height="9" rx="2" fill="#59636e" opacity=".8"/>
+</svg>
