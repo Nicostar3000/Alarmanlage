@@ -1,0 +1,61 @@
+# Kompiliert bei jeder Änderung beide Sketche (aktueller Stand und Abgabefassung).
+# Grünes Häkchen = der Code kompiliert für ESP8266 und ESP32-CAM.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Hauptknoten (ESP8266)
+            sketch: neu/alarmanlage_hauptknoten
+            fqbn: esp8266:esp8266:nodemcuv2
+            core: esp8266:esp8266
+          - name: Kameraknoten (ESP32-CAM)
+            sketch: neu/kameraknoten
+            fqbn: esp32:esp32:esp32cam:PartitionScheme=huge_app
+            core: esp32:esp32
+          - name: Abgabe Hauptknoten (ESP8266)
+            sketch: abgabe/quellcode/alarmanlage_hauptknoten
+            fqbn: esp8266:esp8266:nodemcuv2
+            core: esp8266:esp8266
+          - name: Abgabe Kameraknoten (ESP32-CAM)
+            sketch: abgabe/quellcode/kameraknoten
+            fqbn: esp32:esp32:esp32cam:PartitionScheme=huge_app
+            core: esp32:esp32
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Boardpaket installieren
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://arduino.esp8266.com/stable/package_esp8266com_index.json \
+            https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install ${{ matrix.core }}
+
+      - name: Bibliotheken installieren
+        run: |
+          arduino-cli lib install Keypad
+          # Keypad_I2C (Joe Young) gibt es nicht im Bibliotheksverwalter
+          git clone --depth 1 https://github.com/joeyoung/arduino_keypads.git /tmp/keypads
+          mkdir -p ~/Arduino/libraries
+          cp -r /tmp/keypads/Keypad_I2C ~/Arduino/libraries/
+
+      - name: Platzhalter-Zugangsdaten anlegen
+        if: matrix.sketch == 'neu/kameraknoten'
+        run: cp neu/kameraknoten/secrets.example.h neu/kameraknoten/secrets.h
+
+      - name: Kompilieren
+        run: arduino-cli compile --fqbn "${{ matrix.fqbn }}" --warnings default "${{ matrix.sketch }}"
