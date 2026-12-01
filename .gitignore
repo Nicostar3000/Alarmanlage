@@ -6,3 +6,6 @@ desktop.ini
 build/
 *.bin
 *.elf
+
+# Zugangsdaten (Vorlage: secrets.example.h)
+secrets.h

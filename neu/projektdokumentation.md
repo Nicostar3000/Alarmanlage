@@ -517,6 +517,9 @@ Vorhänge in der Messlinie stören – Sensor dann versetzen.
 6. Noch einmal `1234#`, aber nicht durchgehen → nach 20 s
    `Freigabe abgelaufen`, `>> SCHARF`.
 7. Fünfmal eine falsche PIN → Tastenfeld ist 60 s gesperrt.
+8. Sabotage: Anlage scharf, einen Sensor mit der Hand direkt vor der Linse
+   abdecken oder seinen Echo-Draht abziehen → nach etwa 3 s Alarm (Monitor:
+   `SABOTAGE: Sensor n liefert seit 3000 ms kein Echo`).
 
 Ab hier funktioniert die Alarmanlage vollständig. Alles Weitere ist Zugabe.
 
@@ -592,25 +595,27 @@ Beide arbeiten mit 3,3 V, ein Pegelwandler ist nicht nötig.
 
 ### Schritt 14 – Kameraknoten einrichten
 
-Der Kameraknoten ist **eine einzige Datei**: `kameraknoten/kameraknoten.ino`.
-Ganz oben im Konfigurationsblock stehen die Zugangsdaten:
+Der Kameraknoten besteht aus dem Sketch `kameraknoten/kameraknoten.ino` und
+der Datei `secrets.h` mit den Zugangsdaten. `secrets.h` liegt **nicht** im
+Repository. Einmalig anlegen: `secrets.example.h` im selben Ordner kopieren,
+die Kopie in `secrets.h` umbenennen und ausfüllen:
 
 - `WLAN_SSID` und `WLAN_PASSWORT` – der ESP32 funkt nur im 2,4-GHz-Band
 - `DASHBOARD_PW` – das Passwort fürs Freischalten aus der Ferne
 - `NTFY_THEMA` – das Thema für Push-Meldungen über die App ntfy (siehe
   Abschnitt 7), leer = keine Meldungen
 
-Das Repo ist privat, deshalb liegen die Zugangsdaten mit auf GitHub. Soll es
-einmal öffentlich werden, die Werte vorher durch Platzhalter ersetzen und alle
-Passwörter sowie das ntfy-Thema ändern – im Git-Verlauf stehen sie sonst
-weiter.
+`secrets.h` ist in `.gitignore` eingetragen und wird nie hochgeladen. In
+älteren Ständen standen die Zugangsdaten noch direkt im Sketch und damit im
+Git-Verlauf. Soll das Repo einmal öffentlich werden, deshalb vorher alle
+Passwörter und das ntfy-Thema ändern.
 
 Geflasht wird `kameraknoten.ino` – **nicht** das `CameraWebServer`-Beispiel,
 das spricht nicht mit dem Hauptknoten. Einstellungen in der IDE: Board
 **AI Thinker ESP32-CAM**, Partition Scheme **Huge APP (3MB No OTA/1MB
-SPIFFS)**, PSRAM **Enabled**. Im Ordner `kameraknoten` darf keine weitere
-`.cpp`- oder `.h`-Datei liegen: Die Arduino IDE kompiliert alles im Ordner
-mit.
+SPIFFS)**, PSRAM **Enabled**. Im Ordner `kameraknoten` darf außer
+`secrets.h` und `secrets.example.h` keine weitere `.cpp`- oder `.h`-Datei
+liegen: Die Arduino IDE kompiliert alle `.cpp`-Dateien im Ordner mit.
 
 Flashen, Monitor auf 115200 Baud. Beim Start erscheint unter anderem:
 
@@ -790,7 +795,7 @@ steht dann `WLAN verloren`; kommt es 45 s lang nicht zurück,
 | `/einstellungen` | alle Kamerawerte und die möglichen Auflösungen als JSON |
 | `/control?var=…&val=…` | eine Kamera-Einstellung setzen |
 | `/standard` | Kamera auf Standardwerte |
-| `/freigeben?pw=…` | Tür freischalten |
+| `/freigeben` (POST, `pw=…` im Rumpf) | Tür freischalten |
 
 Alle Adressen arbeiten mit GET, auch die verändernden. Für ein Gerät im
 eigenen Netz hält das den Code klein; nach REST-Lehrbuch wären für
@@ -874,18 +879,20 @@ Alles steht oben im Konfigurationsblock von `alarmanlage_hauptknoten.ino`:
 | `BESTAETIGUNGEN` | übereinstimmende Messungen in Folge, bis ein Sensor umschaltet, Standard 2; 1 schaltet die Plausibilisierung ab |
 | `MESS_INTERVALL_MS` | Abstand zwischen zwei Messungen (reihum), Standard 50 ms |
 | `ECHO_TIMEOUT_US` | so lange wird auf ein Echo gewartet, Standard 12 ms (≈ 2 m) |
+| `SABOTAGE_MS` | so lange darf ein Sensor im Zustand SCHARF ohne gültiges Echo sein, dann Alarm, Standard 3 s; 0 = aus |
 | `ADR_KEYPAD` / `ADR_IO` | I2C-Adressen der Expander, Standard `0x20` und `0x21` |
 
 ### Kameraknoten
 
-Alles steht oben im Konfigurationsblock von `kameraknoten.ino`:
+Zugangsdaten stehen in `secrets.h`, alles andere oben im Konfigurationsblock
+von `kameraknoten.ino`:
 
 | Einstellung | Bedeutung |
 |---|---|
-| `WLAN_SSID` / `WLAN_PASSWORT` | Zugangsdaten (nur 2,4 GHz) |
-| `DASHBOARD_PW` | Passwort fürs Freischalten – lang wählen, nicht `geheim` lassen |
+| `WLAN_SSID` / `WLAN_PASSWORT` | Zugangsdaten (nur 2,4 GHz), in `secrets.h` |
+| `DASHBOARD_PW` | Passwort fürs Freischalten – lang wählen, in `secrets.h` |
 | `MDNS_NAME` | Name im Netz, Standard `alarmanlage` → `http://alarmanlage.local` |
-| `NTFY_THEMA` | Thema für Push über ntfy; leer = aus (siehe Abschnitt 7) |
+| `NTFY_THEMA` | Thema für Push über ntfy; leer = aus (siehe Abschnitt 7), in `secrets.h` |
 | `PUSH_KLINGEL_PAUSE_MS` | höchstens eine Klingel-Meldung pro …, Standard 15 s |
 | `START_GROESSE` | Auflösung beim Start, Standard `FRAMESIZE_SVGA` (800 × 600) |
 | `START_QUALITAET` | JPEG-Qualität beim Start, Standard 12 (10 = sehr gut … 63 = grob) |
@@ -951,15 +958,15 @@ benannt:
 - Am Tastenfeld gehen 5 Versuche pro Minute. Eine 4-stellige PIN ist so im
   Schnitt nach rund 17 Stunden erraten, falls jemand so lange ungestört
   probieren kann.
-- WLAN-Passwort, Dashboard-Passwort und ntfy-Thema stehen ebenfalls im
-  Klartext im Code.
-- Das Dashboard-Passwort steht beim Freischalten in der Adresse
-  (`/freigeben?pw=…`) und damit im Browserverlauf. Sauberer wäre ein POST.
+- WLAN-Passwort, Dashboard-Passwort und ntfy-Thema stehen in `secrets.h`.
+  Die Datei ist nicht im Repository, im Flash des ESP32-CAM stehen die Werte
+  aber weiter im Klartext.
 - Das Kamerabild sieht jeder im WLAN, ohne Passwort, und die
   Kamera-Einstellungen (auch das Licht) kann jeder im WLAN ändern. Nur das
   Freischalten ist geschützt.
-- Eine Sabotage – Sensor abgedeckt oder abgesteckt – erkennt die Anlage
-  nicht. Ein Sensor ohne Echo zählt einfach als „frei“.
+- Die Sabotageerkennung bemerkt einen Sensor, der kein Echo mehr liefert
+  (abgedeckt, abgesteckt, weggedreht). Wird der ganze Hauptknoten stromlos
+  gemacht, hilft sie nicht – dafür bräuchte es eine Notstromversorgung.
 - Der Buzzer ist ein Signalgeber, keine Sirene. Zur Abschreckung braucht es
   100 dB+ über Relais oder MOSFET.
 - Bei Stromausfall ist die Anlage aus.
@@ -972,7 +979,7 @@ benannt:
   (`setInsecure()`). Verschlüsselt ist die Verbindung trotzdem, aber jemand,
   der sich gezielt dazwischenschaltet, könnte mitlesen. Für ein
   Funktionsmuster vertretbar, für eine echte Anlage nicht.
-- Das ntfy-Thema steht im Klartext in `kameraknoten.ino` und damit auch im
+- Das ntfy-Thema steht im Klartext in `secrets.h` und damit auch im
   Flash des ESP32-CAM. Wer es kennt, liest mit und kann selbst Meldungen
   schicken. Fotos liegen bei `ntfy.sh` ein paar Stunden zum Abruf bereit.
 - Das Livebild kann immer nur ein Browser gleichzeitig streamen.
@@ -986,9 +993,9 @@ benannt:
 2. **Wachsende Sperre am Tastenfeld** – nach jeder weiteren Sperre doppelt
    so lange warten, dazu eine längere PIN. Das macht Durchprobieren
    aussichtslos.
-3. **Sabotageschutz** – im Sketch: Alarm, wenn ein Sensor im Zustand SCHARF
-   mehrere Sekunden lang gar kein Echo liefert (abgedeckt, abgesteckt). Dazu
-   ein GY-521 in den Außenkasten: Am Hauptknoten sind alle Pins belegt, aber
+3. **Erschütterungssensor** – die Sabotageerkennung für die Sensoren ist
+   umgesetzt (`SABOTAGE_MS`). Als nächster Schritt ein GY-521 in den
+   Außenkasten, damit auch Abreißen auffällt: Am Hauptknoten sind alle Pins belegt, aber
    am I2C-Bus ist Platz – der MPU-6050 hängt sich einfach mit dazu
    (Adresse 0x68).
 4. **Richtige Sirene** über ein Relaismodul.
@@ -1020,7 +1027,8 @@ Alles Aktuelle liegt im Ordner `neu`:
 | Datei | Inhalt |
 |---|---|
 | `alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino` | Sketch für den ESP8266 – Sensoren, Keypad, Alarmlogik |
-| `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard, Push; eine einzige Datei, Zugangsdaten oben im Konfigurationsblock (nur im privaten Repo) |
+| `kameraknoten/kameraknoten.ino` | Sketch für den ESP32-CAM – Kamera, Klingel, Dashboard, Push |
+| `kameraknoten/secrets.example.h` | Vorlage für `secrets.h` mit den Zugangsdaten (die echte `secrets.h` liegt nicht im Repo) |
 | `anleitung.md` | Kurzfassung der Verkabelung |
 | `steckanleitung.md` | Steckanleitung, Kabel für Kabel |
 | `projektdokumentation.md` | dieses Dokument |
