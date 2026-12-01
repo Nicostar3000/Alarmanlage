@@ -75,10 +75,10 @@
    Anlage und Dashboard unveraendert weiter, nur die Meldungen fehlen.
 
    ---------------------------------------------------------------------------
-   HINWEIS VOR DER ABGABE
-   Im Konfigurationsblock stehen WLAN-Zugangsdaten, das Dashboard-Passwort
-   und das ntfy-Thema im Klartext. Vor einer Abgabe oder Veroeffentlichung
-   durch Platzhalter ersetzen.
+   ZUGANGSDATEN
+   WLAN-Zugangsdaten, Dashboard-Passwort und ntfy-Thema stehen nicht im
+   Sketch, sondern in secrets.h im selben Ordner. Die Datei ist von Git
+   ausgenommen; als Vorlage dient secrets.example.h.
    =========================================================================== */
 
 #include "esp_camera.h"
@@ -93,16 +93,17 @@
    KONFIGURATION
    --------------------------------------------------------------------------- */
 
-const char* WLAN_SSID     = "GIG";
-const char* WLAN_PASSWORT = "0w95Y30d";
-const char* DASHBOARD_PW  = "geheim";       // Passwort fuers Freischalten
+/* Zugangsdaten stehen in secrets.h (nicht im Repository, siehe .gitignore).
+   Vorlage: secrets.example.h kopieren, in secrets.h umbenennen, ausfuellen.
+   Die Arduino IDE zeigt secrets.h als eigenen Reiter neben dem Sketch.     */
+#include "secrets.h"
+
 const char* MDNS_NAME     = "alarmanlage";  // ergibt http://alarmanlage.local
 
 /* Push-Meldungen. Dieses Thema in der ntfy-App abonnieren. Leer lassen ("")
    schaltet die Meldungen ab. Ein eigenes Thema sollte lang und zufaellig
    sein, ein Name wie "alarmanlage" waere fuer jeden erratbar.              */
 const char* NTFY_SERVER = "https://ntfy.sh";
-const char* NTFY_THEMA  = "alarmanlage-j9ecsf6suiw7bf99";
 const unsigned long PUSH_KLINGEL_PAUSE_MS = 15000;  // hoechstens eine
                                                     // Klingelmeldung je 15 s
 
@@ -509,7 +510,9 @@ $('knopf').addEventListener('click', () => {
   const pw = $('pw').value;
   if (!pw) { $('meldung').textContent = 'Bitte zuerst das Passwort eingeben.'; return; }
   $('knopf').disabled = true;
-  fetch('/freigeben?pw=' + encodeURIComponent(pw), {cache:'no-store'})
+  fetch('/freigeben', {method:'POST', cache:'no-store',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'pw=' + encodeURIComponent(pw)})
     .then(r => r.text())
     .then(t => { $('meldung').textContent = t; status(); })
     .catch(() => { $('meldung').textContent = 'Kamera nicht erreichbar.'; })
@@ -788,14 +791,14 @@ void pushStarten() {
        /einstellungen   GET       alle Kamerawerte als JSON
        /control         GET       eine Einstellung setzen
        /standard        GET       Werkseinstellungen wiederherstellen
-       /freigeben       GET       Tuer freischalten, mit Passwort
+       /freigeben       POST      Tuer freischalten, Passwort im Rumpf
        /capture         GET       Einzelbild als JPEG
        :81/stream       GET       fortlaufendes Livebild
 
-   Alle Endpunkte nutzen GET, auch die schreibenden. Fuer ein Geraet im
-   eigenen Netz ohne Formularverarbeitung ist das vertretbar und haelt den
-   Code klein; nach REST-Lehrbuch waeren fuer veraendernde Zugriffe POST
-   oder PUT richtig.
+   Die Freigabe nutzt POST: das Passwort steht im Rumpf der Anfrage statt
+   in der Adresse und landet damit weder im Browserverlauf noch in Logs.
+   Die uebrigen Endpunkte nutzen GET, auch die Kamera-Einstellungen. Fuer
+   ein Geraet im eigenen Netz ist das vertretbar und haelt den Code klein.
    --------------------------------------------------------------------------- */
 
 static esp_err_t seiteHandler(httpd_req_t *req) {
@@ -963,6 +966,19 @@ static esp_err_t standardHandler(httpd_req_t *req) {
   return textAntwort(req, "200 OK", "ok");
 }
 
+/* Laufzeitunabhaengiger Passwortvergleich, wie pinStimmt() im Hauptknoten:
+   es werden immer alle Zeichen verglichen, die Antwortzeit verraet also
+   nicht, wie viele Zeichen am Anfang stimmen.                              */
+static bool passwortStimmt(const char *eingegeben) {
+  size_t laenge = strlen(DASHBOARD_PW);
+  if (strlen(eingegeben) != laenge) return false;
+  uint8_t unterschied = 0;
+  for (size_t i = 0; i < laenge; i++) {
+    unterschied |= (uint8_t)(eingegeben[i] ^ DASHBOARD_PW[i]);
+  }
+  return unterschied == 0;
+}
+
 /* Freigabe aus dem Dashboard.
    Der Knoten entscheidet nicht selbst, sondern leitet nur weiter: die
    eigentliche Zustandsaenderung nimmt der Hauptknoten vor. Antwortet der
@@ -975,15 +991,25 @@ static esp_err_t freigebenHandler(httpd_req_t *req) {
                        "Zu viele Fehlversuche - bitte eine Minute warten.");
   }
 
-  char query[128] = {0};
+  /* Rumpf der POST-Anfrage lesen, Format "pw=<url-kodiert>".
+     Zu lange Rumpfe werden abgelehnt statt abgeschnitten.                  */
+  char rumpf[128] = {0};
   char pwRoh[96]  = {0};
   char pw[96]     = {0};
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
-    httpd_query_key_value(query, "pw", pwRoh, sizeof(pwRoh));
+  if (req->content_len >= sizeof(rumpf)) {
+    return textAntwort(req, "400 Bad Request", "Anfrage zu lang.");
   }
+  int gelesen = 0;
+  while (gelesen < (int)req->content_len) {
+    int n = httpd_req_recv(req, rumpf + gelesen, req->content_len - gelesen);
+    if (n <= 0) return textAntwort(req, "400 Bad Request", "Anfrage unvollstaendig.");
+    gelesen += n;
+  }
+  rumpf[gelesen] = '\0';
+  httpd_query_key_value(rumpf, "pw", pwRoh, sizeof(pwRoh));
   urlDekodieren(pwRoh, pw, sizeof(pw));
 
-  if (strcmp(pw, DASHBOARD_PW) != 0) {
+  if (!passwortStimmt(pw)) {
     pwFehler = pwFehler + 1;
     if (pwFehler >= 5) {
       pwFehler = 0;
@@ -1129,10 +1155,11 @@ static esp_err_t streamHandler(httpd_req_t *req) {
    --------------------------------------------------------------------------- */
 
 static void seiteAnmelden(httpd_handle_t server, const char *uri,
-                          esp_err_t (*handler)(httpd_req_t *)) {
+                          esp_err_t (*handler)(httpd_req_t *),
+                          httpd_method_t methode = HTTP_GET) {
   httpd_uri_t eintrag = {};
   eintrag.uri      = uri;
-  eintrag.method   = HTTP_GET;
+  eintrag.method   = methode;
   eintrag.handler  = handler;
   eintrag.user_ctx = NULL;
   httpd_register_uri_handler(server, &eintrag);
@@ -1169,7 +1196,7 @@ void serverStarten() {
     seiteAnmelden(webServer, "/einstellungen", einstellungenHandler);
     seiteAnmelden(webServer, "/control",       controlHandler);
     seiteAnmelden(webServer, "/standard",      standardHandler);
-    seiteAnmelden(webServer, "/freigeben",     freigebenHandler);
+    seiteAnmelden(webServer, "/freigeben",     freigebenHandler, HTTP_POST);
     seiteAnmelden(webServer, "/capture",       bildHandler);
   } else {
     Serial.println("Webserver (Port 80) konnte nicht starten");

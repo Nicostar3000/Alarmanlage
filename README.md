@@ -12,6 +12,7 @@
 ![Arduino](https://img.shields.io/badge/Arduino_IDE-C%2B%2B-00979D?style=flat-square&logo=arduino&logoColor=white)
 ![Push](https://img.shields.io/badge/Push-ntfy-317F6F?style=flat-square&logo=ntfy&logoColor=white)
 ![Status](https://img.shields.io/badge/Status-Funktionsmuster-D4A72C?style=flat-square)
+[![Build](https://github.com/Nicostar3000/Alarmanlage/actions/workflows/build.yml/badge.svg)](https://github.com/Nicostar3000/Alarmanlage/actions/workflows/build.yml)
 
 **Nico Arndt · Mats Packruhn** — Klasse AIFS51 · Lernfeld 7 – Cyber-Physische Systeme
 
@@ -62,7 +63,8 @@ Klingel und Alarm schicken eine **Push-Meldung mit Foto** aufs Handy.
 
 **🛡️ Ausfallsicher by Design**<br>
 Sicherheitsfunktion und Komfortfunktionen sind auf zwei Boards getrennt.
-Der Kameraknoten darf abstürzen – die Tür bleibt überwacht.
+Der Kameraknoten darf abstürzen – die Tür bleibt überwacht. Ein Sensor,
+der zugeklebt oder abgesteckt wird, löst nach 3 s **Sabotage-Alarm** aus.
 
 </td>
 <td width="50%" valign="top">
@@ -186,6 +188,7 @@ sequenceDiagram
 | 5× falsche PIN | nur das Tastenfeld ist 60 s gesperrt – Innentaster und Dashboard funktionieren weiter |
 | 5× falsches Dashboard-Passwort | Freischalten im Dashboard 60 s gesperrt |
 | Klingelknopf | 🔔 dreifacher Ton, Hinweis im Dashboard, Push mit Foto |
+| Sensor liefert 3 s kein Echo (abgedeckt, abgesteckt) | 🛡️ Sabotage-Alarm – einmal je Störung |
 | Hauptknoten antwortet nicht | Dashboard zeigt „Anlage nicht verbunden“, Push-Warnung |
 
 </details>
@@ -354,9 +357,10 @@ ist sie einzeln verkabelt; Strom liefert weiter der Adapter über seine Buchsen
    | Hauptknoten | [`alarmanlage_hauptknoten.ino`](neu/alarmanlage_hauptknoten/alarmanlage_hauptknoten.ino) | NodeMCU 1.0 (ESP-12E) |
    | Kameraknoten | [`kameraknoten.ino`](neu/kameraknoten/kameraknoten.ino) | AI Thinker ESP32-CAM · Partition **Huge APP (3MB No OTA/1MB SPIFFS)** · PSRAM **Enabled** |
 
-5. Im Kameraknoten den **Konfigurationsblock** anpassen: `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW`, `NTFY_THEMA`.
+5. **Zugangsdaten:** im Ordner `neu/kameraknoten` die Datei `secrets.example.h` kopieren, in `secrets.h` umbenennen und `WLAN_SSID`, `WLAN_PASSWORT`, `DASHBOARD_PW`, `NTFY_THEMA` eintragen. `secrets.h` wird nie hochgeladen.
 6. **Ausfalltest:** USB vom ESP32-CAM abziehen – die Anlage muss unverändert weiterlaufen.
 7. **Funktionstest:** durch die Tür gehen → Alarm. `1234#` am Tastenfeld → FREI, durchgehen → 2 s danach wieder SCHARF.
+   Alle Prüfungen stehen im [Testprotokoll](TESTPROTOKOLL.md).
 
 > [!NOTE]
 > Den I²C-Bus prüft der Hauptknoten beim Start selbst („Gefundene I2C-Geräte“).
@@ -410,7 +414,7 @@ bis zum nächsten Neustart (danach 800 × 600, Qualität 12).
 | `/einstellungen` | alle Kamerawerte und Auflösungen (JSON) |
 | `/control?var=…&val=…` | eine Kamera-Einstellung setzen |
 | `/standard` | Kamera auf Standardwerte |
-| `/freigeben?pw=…` | Tür freischalten |
+| `POST /freigeben` | Tür freischalten (`pw=…` im Rumpf, nicht in der Adresse) |
 
 </details>
 
@@ -450,20 +454,21 @@ kommt oft verzögert an. Schritt für Schritt: [Projektdokumentation, Abschnitt 
 | `BESTAETIGUNGEN` | 2 | übereinstimmende Messungen bis zum Umschalten; 1 = aus |
 | `MESS_INTERVALL_MS` | 50 ms | Abstand zwischen zwei Messungen (reihum) |
 | `ECHO_TIMEOUT_US` | 12 ms | maximale Wartezeit auf ein Echo (≈ 2 m) |
+| `SABOTAGE_MS` | 3 s | so lange ohne gültiges Echo, dann Sabotage-Alarm; 0 = aus |
 | `ADR_KEYPAD` / `ADR_IO` | `0x20` / `0x21` | I²C-Adressen der Expander |
 
 </details>
 
 <details>
-<summary><b>Kameraknoten</b> – Konfigurationsblock in <code>kameraknoten.ino</code></summary>
+<summary><b>Kameraknoten</b> – <code>secrets.h</code> und Konfigurationsblock in <code>kameraknoten.ino</code></summary>
 <br>
 
 | Einstellung | Standard | Bedeutung |
 |---|:-:|---|
-| `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten (nur 2,4 GHz) |
-| `DASHBOARD_PW` | `geheim` | Passwort fürs Freischalten – **unbedingt ändern** |
+| `WLAN_SSID` / `WLAN_PASSWORT` | – | Zugangsdaten (nur 2,4 GHz), in `secrets.h` |
+| `DASHBOARD_PW` | – | Passwort fürs Freischalten, lang wählen, in `secrets.h` |
 | `MDNS_NAME` | `alarmanlage` | → `http://alarmanlage.local` |
-| `NTFY_THEMA` | `alarmanlage-…` | Push-Thema; leer = aus |
+| `NTFY_THEMA` | – | Push-Thema, lang und zufällig; leer = aus; in `secrets.h` |
 | `PUSH_KLINGEL_PAUSE_MS` | 15 s | Mindestabstand zwischen Klingel-Meldungen |
 | `START_GROESSE` | 800 × 600 | Auflösung beim Start |
 | `START_QUALITAET` | 12 | JPEG-Qualität (10 = sehr gut … 63 = grob) |
@@ -478,14 +483,14 @@ kommt oft verzögert an. Schritt für Schritt: [Projektdokumentation, Abschnitt 
 ## Grenzen und Sicherheit
 
 Das ist ein **Funktionsmuster**, keine zertifizierte Sicherheitsanlage. Die
-bekannten Grenzen – und wie eine nächste Ausbaustufe sie lösen würde:
+bekannten Grenzen – was schon gelöst ist und was eine nächste Ausbaustufe lösen würde:
 
-| Grenze | Mögliche Lösung |
+| Grenze | Lösung |
 |---|---|
+| Passwort stand beim Freischalten in der URL | ✅ **umgesetzt:** Freigabe per POST, Passwort im Rumpf |
+| Zugangsdaten standen im Klartext im Code | ✅ **umgesetzt:** `secrets.h`, per `.gitignore` ausgeschlossen |
+| Sensor abgedeckt oder abgesteckt wurde nicht erkannt | ✅ **umgesetzt:** Sabotage-Alarm nach 3 s ohne Echo |
 | Dashboard nur über **HTTP**, Kamerabild für alle im WLAN sichtbar | HTTPS bzw. Zugriff nur über WireGuard/Tailscale, Login für alle Seiten |
-| Passwort steht beim Freischalten in der URL (`/freigeben?pw=…`) | POST-Request statt Query-Parameter |
-| Zugangsdaten im Klartext im Code | separate, nicht eingecheckte `secrets.h` |
-| Keine Sabotageerkennung (Sensor abgedeckt/abgesteckt) | Plausibilitätsprüfung auf Dauerwerte bzw. fehlende Echos |
 | Buzzer ist Signalgeber, keine Sirene | Sirene über Relais |
 | Bei Stromausfall aus | Akku-Pufferung |
 | Ultraschall driftet mit der Temperatur | Grundlinie periodisch nachführen |
@@ -510,6 +515,10 @@ Weitere Ideen (Nachtmodus, Gäste-PIN, Status-LED, Türkontakt):
 Alarmanlage/
 ├── README.md                    diese Datei
 ├── LIESMICH.md                  Kurzüberblick: wo liegt was
+├── TESTPROTOKOLL.md             alle Prüfungen zum Abhaken
+├── PROJEKTVERLAUF.md            Zeitleiste und Entscheidungen
+├── LICENSE                      MIT-Lizenz
+├── .github/workflows/build.yml  automatischer Build-Test
 ├── Alarmanlage Schaltplan.png   Schaltplan
 ├── abgabe/                      Abgabe Lernfeld 7
 │   ├── Alarmanlage_Projektdokumentation.docx / .pdf
@@ -518,12 +527,13 @@ Alarmanlage/
 ├── docs/
 │   ├── banner-dark.svg / banner-light.svg   Banner (Dark/Light)
 │   ├── social-preview.png       Vorschaubild für Links
+│   ├── qr-repo.png              QR-Code zum Repository
 │   ├── bilder/                  Renderings der 3D-Modelle
 │   ├── modelle/                 STL-Dateien (in GitHub drehbar)
 │   └── modelle_erzeugen.py      Generator für Modelle und Bilder
 ├── neu/                         ✅ aktueller Stand
 │   ├── alarmanlage_hauptknoten/ Sketch ESP8266
-│   ├── kameraknoten/            Sketch ESP32-CAM (eine Datei)
+│   ├── kameraknoten/            Sketch ESP32-CAM + secrets.example.h
 │   ├── anleitung.md             Kurzfassung Verkabelung
 │   ├── steckanleitung.md        Kabel für Kabel
 │   └── projektdokumentation.md  ausführliche Doku
@@ -534,14 +544,14 @@ Alarmanlage/
 
 </details>
 
-| 📄 Dokumentation | 🎤 Präsentation | 💾 Quellcode (Abgabe) |
-|:-:|:-:|:-:|
-| [PDF](abgabe/Alarmanlage_Projektdokumentation.pdf) · [DOCX](abgabe/Alarmanlage_Projektdokumentation.docx) | [PPTX](abgabe/Alarmanlage_Praesentation.pptx) | [`abgabe/quellcode`](abgabe/quellcode) |
+| 📄 Dokumentation | 🎤 Präsentation | 💾 Quellcode (Abgabe) | ✅ Testprotokoll | 🕒 Projektverlauf |
+|:-:|:-:|:-:|:-:|:-:|
+| [PDF](abgabe/Alarmanlage_Projektdokumentation.pdf) · [DOCX](abgabe/Alarmanlage_Projektdokumentation.docx) | [PPTX](abgabe/Alarmanlage_Praesentation.pptx) | [`abgabe/quellcode`](abgabe/quellcode) | [Ansehen](TESTPROTOKOLL.md) | [Ansehen](PROJEKTVERLAUF.md) |
 
 <br>
 
 ---
 
 <div align="center">
-<sub><b>Nico Arndt · Mats Packruhn</b> · AIFS51 · Lernfeld 7 – Cyber-Physische Systeme · 2026</sub>
+<sub><b>Nico Arndt · Mats Packruhn</b> · AIFS51 · Lernfeld 7 – Cyber-Physische Systeme · 2026 · <a href="LICENSE">MIT-Lizenz</a></sub>
 </div>

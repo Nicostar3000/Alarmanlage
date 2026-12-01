@@ -172,6 +172,25 @@ const unsigned long ZUSTAND_INTERVALL_MS = 2000;  // Lebenszeichen zur Kamera
    reagiert spuerbar fluessiger.                                             */
 const unsigned long ECHO_TIMEOUT_US = 12000UL;
 
+/* Sabotageerkennung.
+   Liefert ein Sensor kein gueltiges Echo (Kabel abgezogen, Sensor
+   zugeklebt, abgedeckt oder weggedreht), waere seine Messlinie ohne diese
+   Pruefung dauerhaft "frei" und die Anlage an dieser Stelle blind. Bleibt
+   ein Sensor im Zustand SCHARF laenger als SABOTAGE_MS ohne gueltigen
+   Messwert, loest die Anlage deshalb Alarm aus.
+
+   Ein einzelnes fehlendes Echo ist im Betrieb normal (schraege Reflexion,
+   Stoerschall). 3 s entsprechen bei 200 ms je Sensor 15 Fehlmessungen in
+   Folge - das passiert nur, wenn wirklich etwas nicht stimmt.
+
+   Jede Stoerung loest nur einmal Alarm aus, damit ein defekter Sensor nicht
+   nach jeder Freigabe erneut alarmiert. Erst wenn der Sensor wieder ein
+   gueltiges Echo liefert, ist er erneut "scharf". Sensoren, die schon beim
+   Start kein Echo hatten, nimmt die Sabotageerkennung aus; das meldet der
+   serielle Monitor beim Start.
+   Auf 0 setzen schaltet die Sabotageerkennung ab.                           */
+const unsigned long SABOTAGE_MS = 3000;
+
 /* I2C-Adressen der beiden Portexpander.
    Der PCF8574 belegt den Adressbereich 0x20 bis 0x27. Die drei Adresspins
    A0 bis A2 waehlen die unteren drei Bits. Expander 1 hat alle drei Kappen
@@ -248,6 +267,9 @@ Zustand zustand = SCHARF;
 int     grundlinie[4];                      // Ruheabstand je Sensor in cm
 bool    belegt[4]  = { false, false, false, false };
 uint8_t bestaetigt[4] = { 0, 0, 0, 0 };     // Zaehler fuer die Plausibilisierung
+unsigned long letzteGueltigeMessung[4] = { 0, 0, 0, 0 };  // fuer die Sabotageerkennung
+bool    sensorHatteEcho[4]  = { false, false, false, false }; // beim Start gemessen
+bool    stoerungGemeldet[4] = { false, false, false, false }; // je Stoerung ein Alarm
 
 uint8_t       aktuellerSensor   = 0;
 unsigned long letzteMessung     = 0;
@@ -489,12 +511,17 @@ void grundlinieMessen() {
       delay(60);                     // Nachhall abklingen lassen
     }
     grundlinie[i] = gueltig ? (int)(summe / gueltig) : 200;
+    letzteGueltigeMessung[i] = millis();
+    sensorHatteEcho[i]       = gueltig > 0;
     if (gueltig) {
       Serial.printf("Sensor %d: Grundlinie %d cm (%d von 10 Messungen gueltig)\n",
                     i + 1, grundlinie[i], gueltig);
     } else {
       Serial.printf("Sensor %d: KEIN ECHO - 5 V, GND, Trig an D8 und Echo ueber "
                     "den Spannungsteiler pruefen\n", i + 1);
+      if (SABOTAGE_MS) {
+        Serial.println(F("  Sabotageerkennung fuer diesen Sensor aus."));
+      }
     }
   }
 }
@@ -505,6 +532,11 @@ void grundlinieMessen() {
    der Rohwert BESTAETIGUNGEN mal hintereinander vom bisherigen Zustand
    abweicht. Ein einzelnes Streuecho veraendert damit nichts.                */
 void sensorAuswerten(uint8_t i, int abstand) {
+  if (abstand > 2) {                 // Sensor lebt
+    letzteGueltigeMessung[i] = millis();
+    stoerungGemeldet[i]      = false;
+  }
+
   bool roh = (abstand > 2 && abstand < grundlinie[i] - SCHWELLE_CM);
 
   if (roh == belegt[i]) {
@@ -516,6 +548,23 @@ void sensorAuswerten(uint8_t i, int abstand) {
       bestaetigt[i] = 0;
     }
   }
+}
+
+/* Liefert die Nummer (1-4) eines Sensors, der laenger als SABOTAGE_MS
+   keinen gueltigen Messwert hatte und noch nicht gemeldet wurde, sonst 0.
+   Der Sensor gilt danach als gemeldet. Ueberlaufsicher wie ueberall: es
+   wird nur die Differenz zweier millis()-Werte ausgewertet.                 */
+uint8_t sabotierterSensor() {
+  if (SABOTAGE_MS == 0) return 0;
+  unsigned long jetzt = millis();
+  for (uint8_t i = 0; i < 4; i++) {
+    if (sensorHatteEcho[i] && !stoerungGemeldet[i] &&
+        jetzt - letzteGueltigeMessung[i] > SABOTAGE_MS) {
+      stoerungGemeldet[i] = true;
+      return i + 1;
+    }
+  }
+  return 0;
 }
 
 // Der Durchgang gilt als belegt, sobald ein beliebiger Sensor anspricht
@@ -801,7 +850,13 @@ void loop() {
     case SCHARF:
       // Ueberwachung aktiv. Jede Belegung des Durchgangs loest Alarm aus.
       if (!melodieLaeuft) tonAus();
-      if (belegtJetzt) setzeZustand(ALARM);
+      if (belegtJetzt) {
+        setzeZustand(ALARM);
+      } else if (uint8_t s = sabotierterSensor()) {
+        Serial.printf("SABOTAGE: Sensor %d liefert seit %lu ms kein Echo\n",
+                      s, SABOTAGE_MS);
+        setzeZustand(ALARM);
+      }
       break;
 
     case FREI:
